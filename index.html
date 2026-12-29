@@ -13,7 +13,9 @@
     .card { background: #fff; border-radius: 10px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; align-items: center; }
-    input, select, button.primary, button.secondary { padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 13px; font-weight: 600; color: #334155; }
+    input, select, button.primary, button.secondary { padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; box-sizing: border-box; }
     button.primary { background: #0f766e; color: #fff; border: 0; cursor: pointer; font-weight: 600; }
     button.secondary { background: #e2e8f0; color: #0f172a; border: 0; cursor: pointer; font-weight: 600; }
     table { width: 100%; border-collapse: collapse; }
@@ -24,6 +26,7 @@
     .hidden { display: none; }
     .muted { color: #64748b; font-size: 13px; }
     .warn { color: #b45309; font-size: 13px; font-weight: 600; margin-top: 4px; }
+    .result-box { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: #f1f5f9; border: 1px solid #cbd5e1; font-size: 13px; word-break: break-all; }
 
     /* Lightbox Modal */
     .lightbox { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.88); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
@@ -65,8 +68,14 @@
     <!-- ADMIN GATE -->
     <section id="view-admin" class="hidden">
       <div id="admin-login" class="card" style="max-width:360px;margin:40px auto;">
-        <div class="row"><input id="user" type="text" autocomplete="off" style="width:100%" /></div>
-        <div class="row"><input id="pass" type="password" autocomplete="off" style="width:100%" /></div>
+        <div class="field">
+          <label for="user">Username</label>
+          <input id="user" type="text" autocomplete="username" style="width:100%" />
+        </div>
+        <div class="field">
+          <label for="pass">Password</label>
+          <input id="pass" type="password" autocomplete="current-password" style="width:100%" />
+        </div>
         <button class="primary" style="width:100%" onclick="login()">Enter</button>
       </div>
 
@@ -105,6 +114,7 @@
             </div>
           </div>
           <div id="statusMsg" class="muted"></div>
+          <div id="saveResult" class="result-box hidden"></div>
         </div>
 
         <div class="card">
@@ -168,13 +178,35 @@
       }
     }
 
-    function toDisplayImageUrl(urlOrId) {
+    function extractDriveId(urlOrId) {
       if (!urlOrId) return '';
-      const match = String(urlOrId).match(/[-\w]{25,}/);
-      if (match && String(urlOrId).includes('drive.google.com')) {
-        return `https://drive.google.com/thumbnail?id=${match[0]}&sz=w1000`;
+      const str = String(urlOrId);
+      const dMatch = str.match(/\/d\/([-\w]{25,})/);
+      if (dMatch) return dMatch[1];
+      const idParam = str.match(/[?&]id=([-\w]{25,})/);
+      if (idParam) return idParam[1];
+      const rawMatch = str.match(/^[-\w]{25,}$/);
+      return rawMatch ? rawMatch[0] : '';
+    }
+
+    function toDisplayImageUrl(urlOrId) {
+      const id = extractDriveId(urlOrId);
+      if (id) return `https://drive.google.com/thumbnail?id=${id}&sz=w1200`;
+      return urlOrId || '';
+    }
+
+    function handleImgError(img, rawUrl) {
+      if (img.dataset.fallbackDone) {
+        img.outerHTML = `<div class="muted" style="padding:12px;text-align:center;">Preview blocked. <a href="${escapeAttr(rawUrl)}" target="_blank" rel="noopener">Open in Drive</a></div>`;
+        return;
       }
-      return urlOrId;
+      img.dataset.fallbackDone = '1';
+      const id = extractDriveId(rawUrl);
+      if (id) {
+        img.src = `https://lh3.googleusercontent.com/d/${id}`;
+      } else if (rawUrl) {
+        img.src = rawUrl;
+      }
     }
 
     async function postWithTimeout(url, payload, timeoutMs = 45000) {
@@ -253,7 +285,7 @@
           const thumbUrl = toDisplayImageUrl(l.photo_url);
           return `
             <div class="shot" ${clickAttr}>
-              ${thumbUrl ? `<img src="${thumbUrl}" loading="lazy" />` : ''}
+              ${thumbUrl ? `<img src="${thumbUrl}" loading="lazy" onerror="handleImgError(this, '${escapeAttr(l.photo_url)}')" />` : ''}
               <div><strong>${l.visit_date || ''}</strong></div>
               <div>${l.stage}</div>
               <div>${l.solution}</div>
@@ -355,6 +387,7 @@
     async function saveEntry() {
       const saveBtn = document.getElementById('saveBtn');
       const statusEl = document.getElementById('statusMsg');
+      const resultEl = document.getElementById('saveResult');
       const camInput = document.getElementById('photoCamera');
       const galInput = document.getElementById('photoGallery');
       const file = camInput.files[0] || galInput.files[0];
@@ -373,6 +406,7 @@
       }
 
       saveBtn.disabled = true;
+      resultEl.classList.add('hidden');
       try {
         let photo_base64 = '';
         let photo_mime = '';
@@ -398,11 +432,18 @@
           photo_mime
         };
 
-        await postWithTimeout(API_URL, payload);
+        const result = await postWithTimeout(API_URL, payload);
         camInput.value = '';
         galInput.value = '';
         clearPhotoPreview();
         statusEl.textContent = 'Saved and synced.';
+
+        const photoLinkHtml = result.photo_url
+          ? `<a href="${escapeAttr(result.photo_url)}" target="_blank" rel="noopener">${escapeAttr(result.photo_url)}</a>`
+          : '(none)';
+        resultEl.innerHTML = `<strong>patient_id:</strong> ${result.patient_id || '(none)'}<br><strong>photo_url:</strong> ${photoLinkHtml}`;
+        resultEl.classList.remove('hidden');
+
         await loadAdmin();
       } catch (err) {
         const msg = err?.name === 'AbortError' ? 'Upload timed out (45s).' : (err?.message || 'Upload failed.');
@@ -430,7 +471,6 @@
       }
     }
 
-    // Lightbox controls
     function openLightbox(identifier, startIndex = 0) {
       const items = directoryStore.get(identifier) || [];
       if (!items.length) return;
@@ -463,12 +503,16 @@
       const current = items[index];
       document.getElementById('lbTitle').textContent = `${identifier} — Photo ${index + 1} of ${items.length}`;
       document.getElementById('lbMeta').textContent = `Date: ${current.visit_date || 'N/A'} | Stage: ${current.stage || 'N/A'} | Dressing: ${current.solution || 'N/A'}`;
-      document.getElementById('lbImage').src = toDisplayImageUrl(current.photo_url);
+
+      const lbImg = document.getElementById('lbImage');
+      lbImg.removeAttribute('data-fallback-done');
+      lbImg.onerror = () => handleImgError(lbImg, current.photo_url);
+      lbImg.src = toDisplayImageUrl(current.photo_url);
 
       const thumbsEl = document.getElementById('lbThumbs');
       thumbsEl.innerHTML = items.map((item, i) => `
         <div class="lightbox-thumb ${i === index ? 'active' : ''}" onclick="openLightbox('${escapeAttr(identifier)}', ${i})">
-          <img src="${toDisplayImageUrl(item.photo_url)}" alt="Visit ${item.visit_date || i + 1}" />
+          <img src="${toDisplayImageUrl(item.photo_url)}" alt="Visit ${item.visit_date || i + 1}" onerror="handleImgError(this, '${escapeAttr(item.photo_url)}')" />
         </div>
       `).join('');
       thumbsEl.children[index]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
