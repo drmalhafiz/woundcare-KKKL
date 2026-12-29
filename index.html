@@ -23,6 +23,7 @@
     .shot img { width: 100%; height: 86px; object-fit: cover; border-radius: 4px; }
     .hidden { display: none; }
     .muted { color: #64748b; font-size: 13px; }
+    .warn { color: #b45309; font-size: 13px; font-weight: 600; margin-top: 4px; }
 
     /* Lightbox Modal */
     .lightbox { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.88); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
@@ -72,7 +73,7 @@
       <div id="admin-portal" class="hidden">
         <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
           <h2>Admin Portal</h2>
-          <button class="primary" onclick="refreshStatus()">Refresh Status</button>
+          <button id="refreshBtn" class="primary" onclick="refreshStatus()">Refresh Status</button>
         </div>
 
         <div class="card">
@@ -91,11 +92,19 @@
             </select>
           </div>
           <div class="row">
-            <label>Take Photo: <input id="photoCamera" type="file" accept="image/*" capture="environment" onchange="previewCompressed(this)" /></label>
-            <label>Gallery: <input id="photoGallery" type="file" accept="image/*" onchange="previewCompressed(this)" /></label>
+            <label>Take Photo: <input id="photoCamera" type="file" accept="image/*" capture="environment" onchange="handlePhotoSelection(this, 'photoGallery')" /></label>
+            <label>Gallery: <input id="photoGallery" type="file" accept="image/*" onchange="handlePhotoSelection(this, 'photoCamera')" /></label>
             <button id="saveBtn" class="primary" onclick="saveEntry()">Save Entry</button>
           </div>
-          <div id="compressionStatus" class="muted"></div>
+          <div class="muted">Max file size: 5 MB. Recommended: 1280×960 to 1920×1080 px (JPEG).</div>
+          <div id="photoPreviewWrap" class="row hidden" style="margin-top:8px;">
+            <img id="photoPreviewImg" src="" alt="Selected wound photo preview" style="width:140px;height:96px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;" />
+            <div>
+              <div id="photoMeta" class="muted"></div>
+              <div id="photoWarning" class="warn"></div>
+            </div>
+          </div>
+          <div id="statusMsg" class="muted"></div>
         </div>
 
         <div class="card">
@@ -137,8 +146,8 @@
 
   <script>
     const API_URL = 'REPLACE_WITH_APPS_SCRIPT_WEB_APP_URL';
-    const MAX_DIM = 1280;
-    const JPEG_QUALITY = 0.75;
+    const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+    const RECOMMENDED_MAX_DIM = 1920;
 
     let stageChart, solutionChart;
     let directoryStore = new Map();
@@ -159,10 +168,49 @@
       }
     }
 
+    function toDisplayImageUrl(urlOrId) {
+      if (!urlOrId) return '';
+      const match = String(urlOrId).match(/[-\w]{25,}/);
+      if (match && String(urlOrId).includes('drive.google.com')) {
+        return `https://drive.google.com/thumbnail?id=${match[0]}&sz=w1000`;
+      }
+      return urlOrId;
+    }
+
+    async function postWithTimeout(url, payload, timeoutMs = 45000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+          redirect: 'follow'
+        });
+        const text = await res.text();
+        let json;
+        try { json = JSON.parse(text); } catch { json = null; }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}: ${text.slice(0, 180)}`);
+        }
+        if (json && json.ok === false) {
+          throw new Error(json.error || 'Apps Script rejected request');
+        }
+        return json || { ok: true };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     async function loadPublic() {
-      const res = await fetch(`${API_URL}?action=public`);
-      const data = await res.json();
-      renderCharts(data.summary || { by_stage: {}, by_solution: {} });
+      try {
+        const res = await fetch(`${API_URL}?action=public`);
+        const data = await res.json();
+        renderCharts(data.summary || { by_stage: {}, by_solution: {} });
+      } catch (err) {
+        console.error('Public dashboard load failed:', err);
+      }
     }
 
     function renderCharts(summary) {
@@ -202,9 +250,10 @@
         const strip = logs.map((l) => {
           const photoIdx = photoLogs.findIndex(x => x === l);
           const clickAttr = photoIdx >= 0 ? `onclick="openLightbox('${escapeAttr(p.identifier)}', ${photoIdx})"` : '';
+          const thumbUrl = toDisplayImageUrl(l.photo_url);
           return `
             <div class="shot" ${clickAttr}>
-              ${l.photo_url ? `<img src="${l.photo_url}" loading="lazy" />` : ''}
+              ${thumbUrl ? `<img src="${thumbUrl}" loading="lazy" />` : ''}
               <div><strong>${l.visit_date || ''}</strong></div>
               <div>${l.stage}</div>
               <div>${l.solution}</div>
@@ -231,101 +280,154 @@
       return String(str).replace(/'/g, '&#39;').replace(/"/g, '&quot;');
     }
 
-    // Client-side image compression using offscreen canvas
-    async function compressImage(file) {
-      const bitmap = await createImageBitmap(file);
-      let { width, height } = bitmap;
-
-      if (width > MAX_DIM || height > MAX_DIM) {
-        const scale = Math.min(MAX_DIM / width, MAX_DIM / height);
-        width = Math.round(width * scale);
-        height = Math.round(height * scale);
-      }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(bitmap, 0, 0, width, height);
-      bitmap.close();
-
-      const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY)
-      );
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
+    function readImageDimensions(file) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const dims = { width: img.naturalWidth, height: img.naturalHeight };
+          URL.revokeObjectURL(url);
+          resolve(dims);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve(null);
+        };
+        img.src = url;
       });
-
-      return {
-        base64,
-        mime: 'image/jpeg',
-        originalKB: Math.round(file.size / 1024),
-        compressedKB: Math.round(blob.size / 1024),
-        width,
-        height
-      };
     }
 
-    async function previewCompressed(input) {
+    function clearPhotoPreview() {
+      document.getElementById('photoPreviewWrap').classList.add('hidden');
+      document.getElementById('photoPreviewImg').src = '';
+      document.getElementById('photoMeta').textContent = '';
+      document.getElementById('photoWarning').textContent = '';
+    }
+
+    async function handlePhotoSelection(input, otherInputId) {
       const file = input.files[0];
-      const statusEl = document.getElementById('compressionStatus');
+      const otherInput = document.getElementById(otherInputId);
+      const wrap = document.getElementById('photoPreviewWrap');
+      const imgEl = document.getElementById('photoPreviewImg');
+      const metaEl = document.getElementById('photoMeta');
+      const warnEl = document.getElementById('photoWarning');
+
+      if (file && otherInput) otherInput.value = '';
       if (!file) {
-        statusEl.textContent = '';
+        clearPhotoPreview();
         return;
       }
-      statusEl.textContent = 'Compressing photo...';
-      try {
-        const c = await compressImage(file);
-        statusEl.textContent = `Compressed: ${c.originalKB} KB → ${c.compressedKB} KB (${c.width}×${c.height}px)`;
-      } catch {
-        statusEl.textContent = 'Could not preview compression; will attempt upload.';
+
+      const sizeMB = file.size / (1024 * 1024);
+      const dims = await readImageDimensions(file);
+      const objectUrl = URL.createObjectURL(file);
+
+      imgEl.onload = () => URL.revokeObjectURL(objectUrl);
+      imgEl.src = objectUrl;
+      wrap.classList.remove('hidden');
+
+      const dimText = dims ? `${dims.width}×${dims.height} px` : 'dimensions unknown';
+      metaEl.textContent = `${file.name} — ${sizeMB.toFixed(2)} MB (${dimText})`;
+
+      const warnings = [];
+      if (file.size > MAX_PHOTO_BYTES) {
+        warnings.push('Exceeds 5 MB limit — upload will be blocked.');
       }
+      if (dims && Math.max(dims.width, dims.height) > RECOMMENDED_MAX_DIM) {
+        warnings.push('Large resolution (>1920 px) — may upload slowly on mobile data; consider 1280–1920 px.');
+      }
+      warnEl.textContent = warnings.join(' ');
+    }
+
+    function readFileAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error || new Error('Failed to read photo file'));
+        reader.readAsDataURL(file);
+      });
     }
 
     async function saveEntry() {
       const saveBtn = document.getElementById('saveBtn');
-      const statusEl = document.getElementById('compressionStatus');
-      const file = document.getElementById('photoCamera').files[0] || document.getElementById('photoGallery').files[0];
+      const statusEl = document.getElementById('statusMsg');
+      const camInput = document.getElementById('photoCamera');
+      const galInput = document.getElementById('photoGallery');
+      const file = camInput.files[0] || galInput.files[0];
+
+      const name = document.getElementById('ptName').value.trim();
+      const last4 = document.getElementById('ptLast4').value.trim();
+      if (!name || last4.length < 4) {
+        statusEl.textContent = 'Enter patient name and last 4 IC digits.';
+        return;
+      }
+
+      if (file && file.size > MAX_PHOTO_BYTES) {
+        const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+        statusEl.textContent = `Photo is ${sizeMB} MB — exceeds the 5 MB limit.`;
+        return;
+      }
 
       saveBtn.disabled = true;
       try {
         let photo_base64 = '';
         let photo_mime = '';
+
         if (file) {
-          statusEl.textContent = 'Compressing before upload...';
-          const compressed = await compressImage(file);
-          photo_base64 = compressed.base64;
-          photo_mime = compressed.mime;
-          statusEl.textContent = `Uploading (${compressed.compressedKB} KB)...`;
+          const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+          statusEl.textContent = `Reading photo (${sizeMB} MB)...`;
+          photo_base64 = await readFileAsBase64(file);
+          photo_mime = file.type || 'image/jpeg';
+          statusEl.textContent = `Uploading (${sizeMB} MB)...`;
+        } else {
+          statusEl.textContent = 'Saving record...';
         }
 
         const payload = {
           action: 'register_or_log',
-          name: document.getElementById('ptName').value,
-          last4_ic: document.getElementById('ptLast4').value,
-          visit_date: document.getElementById('visitDate').value,
+          name,
+          last4_ic: last4,
+          visit_date: document.getElementById('visitDate').value || new Date().toISOString().slice(0, 10),
           stage: document.getElementById('stage').value,
           solution: document.getElementById('solution').value,
           photo_base64,
           photo_mime
         };
 
-        await fetch(API_URL, { method: 'POST', body: JSON.stringify(payload) });
-        document.getElementById('photoCamera').value = '';
-        document.getElementById('photoGallery').value = '';
-        statusEl.textContent = 'Saved.';
+        await postWithTimeout(API_URL, payload);
+        camInput.value = '';
+        galInput.value = '';
+        clearPhotoPreview();
+        statusEl.textContent = 'Saved and synced.';
         await loadAdmin();
+      } catch (err) {
+        const msg = err?.name === 'AbortError' ? 'Upload timed out (45s).' : (err?.message || 'Upload failed.');
+        statusEl.textContent = `Error: ${msg}`;
+        console.error(err);
       } finally {
         saveBtn.disabled = false;
       }
     }
 
     async function refreshStatus() {
-      await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'refresh_status' }) });
-      await loadAdmin();
+      const btn = document.getElementById('refreshBtn');
+      const statusEl = document.getElementById('statusMsg');
+      btn.disabled = true;
+      try {
+        statusEl.textContent = 'Refreshing snapshot...';
+        await postWithTimeout(API_URL, { action: 'refresh_status' });
+        await loadAdmin();
+        statusEl.textContent = 'Snapshot refreshed.';
+      } catch (err) {
+        statusEl.textContent = `Error: ${err?.message || 'Refresh failed.'}`;
+        console.error(err);
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     // Lightbox controls
@@ -361,12 +463,12 @@
       const current = items[index];
       document.getElementById('lbTitle').textContent = `${identifier} — Photo ${index + 1} of ${items.length}`;
       document.getElementById('lbMeta').textContent = `Date: ${current.visit_date || 'N/A'} | Stage: ${current.stage || 'N/A'} | Dressing: ${current.solution || 'N/A'}`;
-      document.getElementById('lbImage').src = current.photo_url;
+      document.getElementById('lbImage').src = toDisplayImageUrl(current.photo_url);
 
       const thumbsEl = document.getElementById('lbThumbs');
       thumbsEl.innerHTML = items.map((item, i) => `
         <div class="lightbox-thumb ${i === index ? 'active' : ''}" onclick="openLightbox('${escapeAttr(identifier)}', ${i})">
-          <img src="${item.photo_url}" alt="Visit ${item.visit_date || i + 1}" />
+          <img src="${toDisplayImageUrl(item.photo_url)}" alt="Visit ${item.visit_date || i + 1}" />
         </div>
       `).join('');
       thumbsEl.children[index]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
