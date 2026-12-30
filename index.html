@@ -7,26 +7,38 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     body { font-family: system-ui, sans-serif; margin: 0; background: #f4f7f6; color: #1b262c; }
-    header { background: #0f766e; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; }
-    nav button { margin-left: 8px; padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    header { background: #0f766e; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    nav button { padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; }
     .container { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
     .card { background: #fff; border-radius: 10px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; align-items: center; }
+    .directory-toolbar { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .pagination-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
     .field label { font-size: 13px; font-weight: 600; color: #334155; }
-    input, select, button.primary, button.secondary { padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; box-sizing: border-box; }
+    input, select, button.primary, button.secondary, button.danger, label.upload-btn {
+      padding: 10px 12px; border-radius: 6px; border: 1px solid #cbd5e1; box-sizing: border-box; font-size: 14px;
+    }
     button.primary { background: #0f766e; color: #fff; border: 0; cursor: pointer; font-weight: 600; }
     button.secondary { background: #e2e8f0; color: #0f172a; border: 0; cursor: pointer; font-weight: 600; }
-    table { width: 100%; border-collapse: collapse; }
+    button.secondary:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.danger { background: #b91c1c; color: #fff; border: 0; cursor: pointer; font-weight: 600; }
+    label.upload-btn { background: #f0fdfa; color: #0f766e; border: 1px solid #0f766e; cursor: pointer; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+    label.upload-btn input[type="file"] { display: none; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 680px; }
     th, td { border-bottom: 1px solid #e2e8f0; padding: 10px; text-align: left; vertical-align: top; }
     .strip { display: flex; gap: 10px; overflow-x: auto; max-width: 460px; padding-bottom: 6px; }
-    .shot { flex: 0 0 132px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px; background: #fafafa; font-size: 12px; cursor: pointer; }
-    .shot img { width: 100%; height: 86px; object-fit: cover; border-radius: 4px; }
+    .shot { flex: 0 0 136px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px; background: #fafafa; font-size: 12px; cursor: pointer; }
+    .shot img { width: 100%; height: 86px; object-fit: cover; border-radius: 4px; display: block; }
+    .img-fallback { padding: 10px 6px; background: #f1f5f9; border-radius: 4px; color: #475569; font-size: 11px; text-align: center; line-height: 1.35; }
     .hidden { display: none; }
     .muted { color: #64748b; font-size: 13px; }
     .warn { color: #b45309; font-size: 13px; font-weight: 600; margin-top: 4px; }
     .result-box { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: #f1f5f9; border: 1px solid #cbd5e1; font-size: 13px; word-break: break-all; }
+    .pill { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #e0f2fe; color: #0369a1; }
 
     /* Lightbox Modal */
     .lightbox { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.88); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
@@ -57,7 +69,10 @@
     <!-- PUBLIC DASHBOARD -->
     <section id="view-public">
       <div class="card">
-        <h2>Overall Wound Cases</h2>
+        <div class="row" style="justify-content:space-between;">
+          <h2 style="margin:0;">Overall Wound Cases</h2>
+          <span id="publicSourceBadge" class="pill">Loading...</span>
+        </div>
         <div class="grid">
           <div><canvas id="stageChart"></canvas></div>
           <div><canvas id="solutionChart"></canvas></div>
@@ -80,16 +95,24 @@
       </div>
 
       <div id="admin-portal" class="hidden">
-        <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
-          <h2>Admin Portal</h2>
-          <button id="refreshBtn" class="primary" onclick="refreshStatus()">Refresh Status</button>
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0;">Admin Portal</h2>
+            <div id="adminSourceNote" class="muted"></div>
+          </div>
+          <div class="row" style="margin-bottom:0;">
+            <button class="secondary" onclick="useSampleData()">Load Sample (6)</button>
+            <button class="secondary" onclick="clearSampleData()">Clear Sample Data</button>
+            <button id="refreshBtn" class="primary" onclick="refreshStatus()">Refresh Status</button>
+            <button class="secondary" onclick="logout()">Log Out</button>
+          </div>
         </div>
 
         <div class="card">
           <h3>Register Patient / Log Serial Dressing</h3>
           <div class="row">
             <input id="ptName" placeholder="Patient Name" />
-            <input id="ptIc" inputmode="numeric" maxlength="12" placeholder="12-digit IC (e.g. 850412025431)" style="width:185px" />
+            <input id="ptIC" placeholder="IC (e.g. xxxxxxxxxxxx )" maxlength="12" style="width:110px" />
             <input id="visitDate" type="date" />
             <select id="stage">
               <option>Stage 1</option><option>Stage 2</option><option>Stage 3</option>
@@ -101,8 +124,11 @@
             </select>
           </div>
           <div class="row">
-            <label>Take Photo: <input id="photoCamera" type="file" accept="image/*" capture="environment" onchange="handlePhotoSelection(this, 'photoGallery')" /></label>
-            <label>Gallery: <input id="photoGallery" type="file" accept="image/*" onchange="handlePhotoSelection(this, 'photoCamera')" /></label>
+            <label class="upload-btn">
+              Upload / Take Photo
+              <input id="photoInput" type="file" accept="image/*" onchange="handlePhotoSelection(this)" />
+            </label>
+            <span id="photoFileName" class="muted">No photo selected</span>
             <button id="saveBtn" class="primary" onclick="saveEntry()">Save Entry</button>
           </div>
           <div class="muted">Max file size: 5 MB. Recommended: 1280×960 to 1920×1080 px (JPEG).</div>
@@ -119,17 +145,51 @@
 
         <div class="card">
           <h3>Patient Directory</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Identifier</th>
-                <th>Latest Stage</th>
-                <th>Serial Photos & Solution Used</th>
-                <th>Photo Viewer</th>
-              </tr>
-            </thead>
-            <tbody id="directoryBody"></tbody>
-          </table>
+          <div class="directory-toolbar">
+            <div class="row" style="margin-bottom:0;">
+              <input id="searchInput" type="search" placeholder="Search name or IC digits..." oninput="onFilterChange()" style="min-width:220px;" />
+              <label class="muted" style="display:flex;align-items:center;gap:6px;">
+                Stage:
+                <select id="stageFilter" onchange="onFilterChange()">
+                  <option value="ALL" selected>All Stages</option>
+                  <option value="Stage 1">Stage 1</option>
+                  <option value="Stage 2">Stage 2</option>
+                  <option value="Stage 3">Stage 3</option>
+                  <option value="Stage 4">Stage 4</option>
+                  <option value="Unstageable">Unstageable</option>
+                  <option value="Healing">Healing</option>
+                </select>
+              </label>
+              <label class="muted" style="display:flex;align-items:center;gap:6px;">
+                Per page:
+                <select id="pageSizeSelect" onchange="onFilterChange()">
+                  <option value="10" selected>10</option>
+                  <option value="15">15</option>
+                  <option value="20">20</option>
+                </select>
+              </label>
+            </div>
+            <div class="pagination-controls">
+              <span id="directoryRange" class="muted"></span>
+              <button id="prevPageBtn" class="secondary" onclick="changePage(-1)">Prev</button>
+              <span id="pageIndicator" class="muted" style="font-weight:600;color:#1b262c;">Page 1 of 1</span>
+              <button id="nextPageBtn" class="secondary" onclick="changePage(1)">Next</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Identifier</th>
+                  <th>Latest Stage</th>
+                  <th>Serial Photos & Solution Used</th>
+                  <th>Photo Viewer</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="directoryBody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -143,7 +203,10 @@
           <strong id="lbTitle">Serial Wound Photos</strong>
           <div id="lbMeta" class="muted" style="color:#cbd5e1;"></div>
         </div>
-        <button class="secondary" onclick="closeLightbox()">Close (Esc)</button>
+        <div class="row" style="margin-bottom:0;">
+          <a id="lbDriveLink" class="secondary" href="#" target="_blank" rel="noopener" style="text-decoration:none;">Open in Drive</a>
+          <button class="secondary" onclick="closeLightbox()">Close (Esc)</button>
+        </div>
       </div>
       <div class="lightbox-stage">
         <button class="nav-arrow prev" onclick="stepLightbox(-1)" aria-label="Previous photo">&#8249;</button>
@@ -159,76 +222,136 @@
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
     const RECOMMENDED_MAX_DIM = 1920;
 
-    function normalizeIc12(raw) {
-      return String(raw || '').replace(/\D+/g, '').slice(0, 12);
+    function makeSampleSvg(label, bg) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"><rect width="100%" height="100%" fill="${bg}"/><text x="50%" y="46%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="24" font-weight="700">KKKL Wound Sample</text><text x="50%" y="60%" dominant-baseline="middle" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="18">${label}</text></svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     }
 
-    function formatTimestamp(date = new Date()) {
-      const pad = n => String(n).padStart(2, '0');
-      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
-             `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-    }
+    const SAMPLE_PATIENTS = [
+      { patient_id: 'PT-SMP-01', identifier: 'Ahmad Razak - 4821', latest_stage: 'Healing', latest_solution: 'Hydrogel' },
+      { patient_id: 'PT-SMP-02', identifier: 'Siti Aminah - 9104', latest_stage: 'Stage 2', latest_solution: 'Normal Saline (0.9%)' },
+      { patient_id: 'PT-SMP-03', identifier: 'Muthu Krishnan - 3379', latest_stage: 'Stage 3', latest_solution: 'Silver Dressing' },
+      { patient_id: 'PT-SMP-04', identifier: 'Lim Mei Ling - 7540', latest_stage: 'Stage 1', latest_solution: 'Foam' },
+      { patient_id: 'PT-SMP-05', identifier: 'Zainab Hassan - 6028', latest_stage: 'Stage 4', latest_solution: 'Povidone-Iodine' },
+      { patient_id: 'PT-SMP-06', identifier: 'Ramesh Nair - 1953', latest_stage: 'Unstageable', latest_solution: 'Hydrogel' }
+    ];
 
-    async function stampPhotoWithTimestamp(file, timestampText) {
-      const bitmap = await createImageBitmap(file);
-      const maxDim = 1920;
-      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-      const width = Math.round(bitmap.width * scale);
-      const height = Math.round(bitmap.height * scale);
+    const SAMPLE_ASSESSMENTS = [
+      { identifier: 'Ahmad Razak - 4821', visit_date: '2026-11-12', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('4821 · Visit 1', '#991b1b') },
+      { identifier: 'Ahmad Razak - 4821', visit_date: '2026-12-01', stage: 'Stage 2', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 2', '#b45309') },
+      { identifier: 'Ahmad Razak - 4821', visit_date: '2026-12-20', stage: 'Healing', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 3', '#0f766e') },
 
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(bitmap, 0, 0, width, height);
-      bitmap.close();
+      { identifier: 'Siti Aminah - 9104', visit_date: '2026-11-28', stage: 'Stage 3', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('9104 · Visit 1', '#991b1b') },
+      { identifier: 'Siti Aminah - 9104', visit_date: '2026-12-18', stage: 'Stage 2', solution: 'Normal Saline (0.9%)', photo_url: makeSampleSvg('9104 · Visit 2', '#b45309') },
 
-      const fontSize = Math.max(18, Math.round(width * 0.024));
-      ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
-      const padX = Math.round(fontSize * 0.6);
-      const padY = Math.round(fontSize * 0.4);
-      const textWidth = ctx.measureText(timestampText).width;
-      const boxW = textWidth + padX * 2;
-      const boxH = fontSize + padY * 2;
-      const x = width - boxW - Math.round(width * 0.02);
-      const y = height - boxH - Math.round(height * 0.02);
+      { identifier: 'Muthu Krishnan - 3379', visit_date: '2026-12-05', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('3379 · Visit 1', '#7f1d1d') },
+      { identifier: 'Muthu Krishnan - 3379', visit_date: '2026-12-22', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('3379 · Visit 2', '#991b1b') },
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-      ctx.fillRect(x, y, boxW, boxH);
-      ctx.fillStyle = '#ffffff';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(timestampText, x + padX, y + boxH / 2);
+      { identifier: 'Lim Mei Ling - 7540', visit_date: '2026-12-10', stage: 'Stage 2', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 1', '#b45309') },
+      { identifier: 'Lim Mei Ling - 7540', visit_date: '2026-12-26', stage: 'Stage 1', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 2', '#0369a1') },
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-      return {
-        base64: dataUrl.split(',')[1],
-        mime: 'image/jpeg',
-        previewUrl: dataUrl
-      };
-    }
+      { identifier: 'Zainab Hassan - 6028', visit_date: '2026-12-14', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('6028 · Visit 1', '#7f1d1d') },
+
+      { identifier: 'Ramesh Nair - 1953', visit_date: '2026-12-19', stage: 'Unstageable', solution: 'Hydrogel', photo_url: makeSampleSvg('1953 · Visit 1', '#334155') }
+    ];
 
     let stageChart, solutionChart;
     let directoryStore = new Map();
+    let allPatients = [];
+    let allAssessments = [];
+    let usingSampleData = false;
+    let currentPage = 1;
     let lightboxState = { identifier: '', items: [], index: 0 };
+    let isAuthenticated = false;
+
+    let sampleDismissed = false;
+
+    function clearSampleData() {
+      if (!confirm('Clear sample patients and switch to empty live view?')) return;
+      sampleDismissed = true;
+      usingSampleData = false;
+      allPatients = [];
+      allAssessments = [];
+      currentPage = 1;
+      document.getElementById('publicSourceBadge').textContent = 'Live Google Sheet (Empty)';
+      document.getElementById('adminSourceNote').textContent =
+        'Sample data cleared. New entries will record to live mode once API_URL is set.';
+      renderCharts({ by_stage: {}, by_solution: {} });
+      renderDirectory();
+      document.getElementById('statusMsg').textContent = 'Sample data cleared. Ready for live entries.';
+    }
+    
+    function buildSummaryFromPatients(patients, assessments) {
+      const byStage = {};
+      const bySolution = {};
+      patients.forEach(p => {
+        if (p.latest_stage) byStage[p.latest_stage] = (byStage[p.latest_stage] || 0) + 1;
+        if (p.latest_solution) bySolution[p.latest_solution] = (bySolution[p.latest_solution] || 0) + 1;
+      });
+      return {
+        total_patients: patients.length,
+        total_assessments: assessments.length,
+        by_stage: byStage,
+        by_solution: bySolution
+      };
+    }
+
+    function setSourceIndicators(isSample) {
+      usingSampleData = isSample;
+      const badge = document.getElementById('publicSourceBadge');
+      const note = document.getElementById('adminSourceNote');
+      if (badge) {
+        badge.textContent = isSample ? 'Sample Data (6 patients)' : 'Live Google Sheet';
+      }
+      if (note) {
+        note.textContent = isSample
+          ? 'Showing 6 built-in sample patients (API not configured or empty).'
+          : 'Connected to live Google Sheet backend.';
+      }
+    }
+
+    function useSampleData() {
+      allPatients = SAMPLE_PATIENTS.map(p => ({ ...p }));
+      allAssessments = SAMPLE_ASSESSMENTS.map(a => ({ ...a }));
+      currentPage = 1;
+      setSourceIndicators(true);
+      renderCharts(buildSummaryFromPatients(allPatients, allAssessments));
+      renderDirectory();
+      document.getElementById('statusMsg').textContent = 'Loaded 6 sample patients.';
+    }
 
     function showView(v) {
       document.getElementById('view-public').classList.toggle('hidden', v !== 'public');
       document.getElementById('view-admin').classList.toggle('hidden', v !== 'admin');
+      if (v === 'admin' && isAuthenticated) {
+        loadAdmin();
+      }
     }
 
     function login() {
-      const u = document.getElementById('user').value;
+      const u = document.getElementById('user').value.trim();
       const p = document.getElementById('pass').value;
       if (u === 'adminwound' && p === 'adminwoundkkkl') {
+        isAuthenticated = true;
         document.getElementById('admin-login').classList.add('hidden');
         document.getElementById('admin-portal').classList.remove('hidden');
         loadAdmin();
       }
     }
 
+    function logout() {
+      isAuthenticated = false;
+      closeLightbox();
+      document.getElementById('user').value = '';
+      document.getElementById('pass').value = '';
+      document.getElementById('admin-portal').classList.add('hidden');
+      document.getElementById('admin-login').classList.remove('hidden');
+    }
+
     function extractDriveId(urlOrId) {
       if (!urlOrId) return '';
-      const str = String(urlOrId);
+      const str = String(urlOrId).trim();
+      if (str.startsWith('data:image/')) return '';
       const dMatch = str.match(/\/d\/([-\w]{25,})/);
       if (dMatch) return dMatch[1];
       const idParam = str.match(/[?&]id=([-\w]{25,})/);
@@ -237,24 +360,46 @@
       return rawMatch ? rawMatch[0] : '';
     }
 
+    function toDriveViewUrl(urlOrId) {
+      if (!urlOrId) return '#';
+      if (String(urlOrId).startsWith('data:image/')) return '#';
+      const id = extractDriveId(urlOrId);
+      if (id) return `https://drive.google.com/file/d/${id}/view`;
+      return urlOrId;
+    }
+
     function toDisplayImageUrl(urlOrId) {
+      if (!urlOrId) return '';
+      if (String(urlOrId).startsWith('data:image/')) return urlOrId;
       const id = extractDriveId(urlOrId);
       if (id) return `https://drive.google.com/thumbnail?id=${id}&sz=w1200`;
-      return urlOrId || '';
+      return urlOrId;
     }
 
     function handleImgError(img, rawUrl) {
-      if (img.dataset.fallbackDone) {
-        img.outerHTML = `<div class="muted" style="padding:12px;text-align:center;">Preview blocked. <a href="${escapeAttr(rawUrl)}" target="_blank" rel="noopener">Open in Drive</a></div>`;
-        return;
-      }
+      if (img.dataset.fallbackDone) return;
       img.dataset.fallbackDone = '1';
-      const id = extractDriveId(rawUrl);
-      if (id) {
-        img.src = `https://lh3.googleusercontent.com/d/${id}`;
-      } else if (rawUrl) {
-        img.src = rawUrl;
-      }
+      img.onerror = null;
+      const viewUrl = toDriveViewUrl(rawUrl);
+      const fallback = document.createElement('div');
+      fallback.className = 'img-fallback';
+      fallback.innerHTML = viewUrl === '#'
+        ? 'Preview unavailable'
+        : `Unavailable inline.<br><a href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener">Open in Drive</a>`;
+      img.replaceWith(fallback);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str);
     }
 
     async function postWithTimeout(url, payload, timeoutMs = 45000) {
@@ -283,13 +428,28 @@
       }
     }
 
+    function isApiConfigured() {
+      return Boolean(API_URL) && !API_URL.includes('REPLACE_WITH_APPS_SCRIPT_WEB_APP_URL');
+    }
+
     async function loadPublic() {
+      if (!isApiConfigured()) {
+        useSampleData();
+        return;
+      }
       try {
         const res = await fetch(`${API_URL}?action=public`);
         const data = await res.json();
-        renderCharts(data.summary || { by_stage: {}, by_solution: {} });
+        const summary = data.summary || { by_stage: {}, by_solution: {} };
+        if (!summary.total_patients) {
+          useSampleData();
+          return;
+        }
+        setSourceIndicators(false);
+        renderCharts(summary);
       } catch (err) {
-        console.error('Public dashboard load failed:', err);
+        console.error('Public dashboard load failed, falling back to sample data:', err);
+        useSampleData();
       }
     }
 
@@ -311,17 +471,68 @@
       });
     }
 
-    async function loadAdmin() {
-      const res = await fetch(`${API_URL}?action=admin`);
-      const data = await res.json();
-      renderCharts(data.summary || { by_stage: {}, by_solution: {} });
-      const assessments = data.assessments || [];
-      const patients = data.patients || [];
-      const tbody = document.getElementById('directoryBody');
-      directoryStore.clear();
+    function getFilteredPatients() {
+      const rawQuery = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+      const stageFilter = document.getElementById('stageFilter')?.value || 'ALL';
+      const digitsOnly = rawQuery.replace(/\D+/g, '');
 
-      tbody.innerHTML = patients.map(p => {
-        const logs = assessments
+      return allPatients.filter(p => {
+        if (stageFilter !== 'ALL' && String(p.latest_stage || '') !== stageFilter) {
+          return false;
+        }
+        if (!rawQuery) return true;
+        const identifier = String(p.identifier || '').toLowerCase();
+        const patientId = String(p.patient_id || '').toLowerCase();
+        const textMatch = identifier.includes(rawQuery) || patientId.includes(rawQuery);
+        const icMatch = digitsOnly.length > 0 && identifier.replace(/\D+/g, '').includes(digitsOnly);
+        return textMatch || icMatch;
+      });
+    }
+
+    function onFilterChange() {
+      currentPage = 1;
+      renderDirectory();
+    }
+
+    function changePage(delta) {
+      const pageSize = Number(document.getElementById('pageSizeSelect').value) || 10;
+      const totalPages = Math.max(1, Math.ceil(getFilteredPatients().length / pageSize));
+      currentPage = Math.max(1, Math.min(totalPages, currentPage + delta));
+      renderDirectory();
+    }
+
+    function renderDirectory() {
+      const pageSize = Number(document.getElementById('pageSizeSelect').value) || 10;
+      const filtered = getFilteredPatients();
+      const totalCount = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+      if (currentPage > totalPages) currentPage = totalPages;
+
+      const startIdx = (currentPage - 1) * pageSize;
+      const pagePatients = filtered.slice(startIdx, startIdx + pageSize);
+
+      const rangeEl = document.getElementById('directoryRange');
+      const indicatorEl = document.getElementById('pageIndicator');
+      const prevBtn = document.getElementById('prevPageBtn');
+      const nextBtn = document.getElementById('nextPageBtn');
+
+      if (totalCount === 0) {
+        rangeEl.textContent = 'Showing 0 of 0';
+      } else {
+        rangeEl.textContent = `Showing ${startIdx + 1}–${Math.min(startIdx + pageSize, totalCount)} of ${totalCount}`;
+      }
+      indicatorEl.textContent = `Page ${currentPage} of ${totalPages}`;
+      prevBtn.disabled = currentPage <= 1;
+      nextBtn.disabled = currentPage >= totalPages;
+
+      const tbody = document.getElementById('directoryBody');
+      if (pagePatients.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px;">No matching patients found.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = pagePatients.map(p => {
+        const logs = allAssessments
           .filter(a => a.identifier === p.identifier)
           .sort((a, b) => String(a.visit_date || '').localeCompare(String(b.visit_date || '')));
         const photoLogs = logs.filter(l => l.photo_url);
@@ -333,10 +544,10 @@
           const thumbUrl = toDisplayImageUrl(l.photo_url);
           return `
             <div class="shot" ${clickAttr}>
-              ${thumbUrl ? `<img src="${thumbUrl}" loading="lazy" onerror="handleImgError(this, '${escapeAttr(l.photo_url)}')" />` : ''}
-              <div><strong>${l.visit_date || ''}</strong></div>
-              <div>${l.stage}</div>
-              <div>${l.solution}</div>
+              ${thumbUrl ? `<img src="${escapeAttr(thumbUrl)}" loading="lazy" onerror="handleImgError(this, '${escapeAttr(l.photo_url)}')" />` : ''}
+              <div><strong>${escapeHtml(l.visit_date || '')}</strong></div>
+              <div>${escapeHtml(l.stage || '')}</div>
+              <div>${escapeHtml(l.solution || '')}</div>
             </div>
           `;
         }).join('');
@@ -347,17 +558,40 @@
 
         return `
           <tr>
-            <td><strong>${p.identifier}</strong></td>
-            <td>${p.latest_stage}</td>
+            <td><strong>${escapeHtml(p.identifier)}</strong></td>
+            <td>${escapeHtml(p.latest_stage || '')}</td>
             <td><div class="strip">${strip}</div></td>
             <td>${viewerBtn}</td>
+            <td><button class="danger" onclick="deletePatient('${escapeAttr(p.patient_id || '')}', '${escapeAttr(p.identifier)}')">Delete</button></td>
           </tr>
         `;
       }).join('');
     }
 
-    function escapeAttr(str) {
-      return String(str).replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+    async function loadAdmin() {
+      if (!isApiConfigured()) {
+        useSampleData();
+        return;
+      }
+      try {
+        const res = await fetch(`${API_URL}?action=admin`);
+        const data = await res.json();
+        const patients = data.patients || [];
+        const assessments = data.assessments || [];
+        if (patients.length === 0) {
+          useSampleData();
+          return;
+        }
+        setSourceIndicators(false);
+        renderCharts(data.summary || buildSummaryFromPatients(patients, assessments));
+        allAssessments = assessments;
+        allPatients = patients;
+        directoryStore.clear();
+        renderDirectory();
+      } catch (err) {
+        console.error('Admin load failed, falling back to sample data:', err);
+        useSampleData();
+      }
     }
 
     function readImageDimensions(file) {
@@ -378,26 +612,28 @@
     }
 
     function clearPhotoPreview() {
+      document.getElementById('photoInput').value = '';
+      document.getElementById('photoFileName').textContent = 'No photo selected';
       document.getElementById('photoPreviewWrap').classList.add('hidden');
       document.getElementById('photoPreviewImg').src = '';
       document.getElementById('photoMeta').textContent = '';
       document.getElementById('photoWarning').textContent = '';
     }
 
-    async function handlePhotoSelection(input, otherInputId) {
+    async function handlePhotoSelection(input) {
       const file = input.files[0];
-      const otherInput = document.getElementById(otherInputId);
+      const nameEl = document.getElementById('photoFileName');
       const wrap = document.getElementById('photoPreviewWrap');
       const imgEl = document.getElementById('photoPreviewImg');
       const metaEl = document.getElementById('photoMeta');
       const warnEl = document.getElementById('photoWarning');
 
-      if (file && otherInput) otherInput.value = '';
       if (!file) {
         clearPhotoPreview();
         return;
       }
 
+      nameEl.textContent = file.name;
       const sizeMB = file.size / (1024 * 1024);
       const dims = await readImageDimensions(file);
       const objectUrl = URL.createObjectURL(file);
@@ -436,13 +672,13 @@
       const saveBtn = document.getElementById('saveBtn');
       const statusEl = document.getElementById('statusMsg');
       const resultEl = document.getElementById('saveResult');
-      const galInput = document.getElementById('photoGallery');
-      const file = camInput.files[0] || galInput.files[0];
-      
-const name = document.getElementById('ptName').value.trim();
-      const ic12 = normalizeIc12(document.getElementById('ptIc').value);
-      if (!name || ic12.length !== 12) {
-        statusEl.textContent = 'Enter patient name and a 12-digit IC (no spaces).';
+      const fileInput = document.getElementById('photoInput');
+      const file = fileInput.files[0];
+
+      const name = document.getElementById('ptName').value.trim();
+      const last4 = document.getElementById('ptLast4').value.trim();
+      if (!name || last4.length < 4) {
+        statusEl.textContent = 'Enter patient name and last 4 IC digits.';
         return;
       }
 
@@ -455,16 +691,48 @@ const name = document.getElementById('ptName').value.trim();
       saveBtn.disabled = true;
       resultEl.classList.add('hidden');
       try {
-        const uploadedAt = formatTimestamp();
+        const visitDate = document.getElementById('visitDate').value || new Date().toISOString().slice(0, 10);
+        const stage = document.getElementById('stage').value;
+        const solution = document.getElementById('solution').value;
+        const identifier = `${name} - ${last4.slice(-4)}`;
+
+        if (!isApiConfigured() || usingSampleData) {
+          let photoUrl = '';
+          if (file) {
+            const dataUrl = await new Promise((resolve, reject) => {
+              const r = new FileReader();
+              r.onload = () => resolve(String(r.result || ''));
+              r.onerror = reject;
+              r.readAsDataURL(file);
+            });
+            photoUrl = dataUrl;
+          }
+          const existing = allPatients.find(p => p.identifier === identifier);
+          const patientId = existing ? existing.patient_id : ('PT-SMP-' + String(allPatients.length + 1).padStart(2, '0'));
+          if (existing) {
+            existing.latest_stage = stage;
+            existing.latest_solution = solution;
+          } else {
+            allPatients.unshift({ patient_id: patientId, identifier, latest_stage: stage, latest_solution: solution });
+          }
+          allAssessments.push({ identifier, visit_date: visitDate, stage, solution, photo_url: photoUrl });
+          clearPhotoPreview();
+          renderCharts(buildSummaryFromPatients(allPatients, allAssessments));
+          renderDirectory();
+          statusEl.textContent = 'Saved locally in sample mode.';
+          resultEl.innerHTML = `<strong>patient_id:</strong> ${escapeHtml(patientId)}<br><strong>mode:</strong> sample/local`;
+          resultEl.classList.remove('hidden');
+          return;
+        }
+
         let photo_base64 = '';
-        let photo_mime = 'image/jpeg';
+        let photo_mime = '';
 
         if (file) {
           const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-          statusEl.textContent = `Stamping & reading photo (${sizeMB} MB)...`;
-          const stamped = await stampPhotoWithTimestamp(file, uploadedAt);
-          photo_base64 = stamped.base64;
-          photo_mime = stamped.mime;
+          statusEl.textContent = `Reading photo (${sizeMB} MB)...`;
+          photo_base64 = await readFileAsBase64(file);
+          photo_mime = file.type || 'image/jpeg';
           statusEl.textContent = `Uploading (${sizeMB} MB)...`;
         } else {
           statusEl.textContent = 'Saving record...';
@@ -473,25 +741,23 @@ const name = document.getElementById('ptName').value.trim();
         const payload = {
           action: 'register_or_log',
           name,
-          ic_number: ic12, // full 12-digit IC without spaces
-          visit_date: document.getElementById('visitDate').value || uploadedAt.slice(0, 10),
-          uploaded_at: uploadedAt,
-          stage: document.getElementById('stage').value,
-          solution: document.getElementById('solution').value,
+          last4_ic: last4,
+          visit_date: visitDate,
+          stage,
+          solution,
           photo_base64,
           photo_mime
         };
-        
+
         const result = await postWithTimeout(API_URL, payload);
-        camInput.value = '';
-        galInput.value = '';
         clearPhotoPreview();
         statusEl.textContent = 'Saved and synced.';
 
-        const photoLinkHtml = result.photo_url
-          ? `<a href="${escapeAttr(result.photo_url)}" target="_blank" rel="noopener">${escapeAttr(result.photo_url)}</a>`
+        const viewUrl = result.photo_url ? toDriveViewUrl(result.photo_url) : '';
+        const photoLinkHtml = viewUrl && viewUrl !== '#'
+          ? `<a href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener">${escapeHtml(viewUrl)}</a>`
           : '(none)';
-        resultEl.innerHTML = `<strong>patient_id:</strong> ${result.patient_id || '(none)'}<br><strong>photo_url:</strong> ${photoLinkHtml}`;
+        resultEl.innerHTML = `<strong>patient_id:</strong> ${escapeHtml(result.patient_id || '(none)')}<br><strong>photo_url:</strong> ${photoLinkHtml}`;
         resultEl.classList.remove('hidden');
 
         await loadAdmin();
@@ -504,12 +770,42 @@ const name = document.getElementById('ptName').value.trim();
       }
     }
 
+    async function deletePatient(patientId, identifier) {
+      if (!confirm(`Delete patient "${identifier}" and all serial wound logs?`)) return;
+      const statusEl = document.getElementById('statusMsg');
+      try {
+        statusEl.textContent = `Deleting ${identifier}...`;
+        if (!isApiConfigured() || usingSampleData) {
+          allPatients = allPatients.filter(p => p.identifier !== identifier);
+          allAssessments = allAssessments.filter(a => a.identifier !== identifier);
+          renderCharts(buildSummaryFromPatients(allPatients, allAssessments));
+          renderDirectory();
+          statusEl.textContent = `Deleted ${identifier} (sample mode).`;
+          return;
+        }
+        await postWithTimeout(API_URL, {
+          action: 'delete_patient',
+          patient_id: patientId,
+          identifier
+        });
+        statusEl.textContent = `Deleted ${identifier}.`;
+        await loadAdmin();
+      } catch (err) {
+        statusEl.textContent = `Error: ${err?.message || 'Delete failed.'}`;
+        console.error(err);
+      }
+    }
+
     async function refreshStatus() {
       const btn = document.getElementById('refreshBtn');
       const statusEl = document.getElementById('statusMsg');
       btn.disabled = true;
       try {
         statusEl.textContent = 'Refreshing snapshot...';
+        if (!isApiConfigured()) {
+          useSampleData();
+          return;
+        }
         await postWithTimeout(API_URL, { action: 'refresh_status' });
         await loadAdmin();
         statusEl.textContent = 'Snapshot refreshed.';
@@ -551,10 +847,23 @@ const name = document.getElementById('ptName').value.trim();
     function renderLightbox() {
       const { identifier, items, index } = lightboxState;
       const current = items[index];
+      const driveUrl = toDriveViewUrl(current.photo_url);
+      const driveLinkEl = document.getElementById('lbDriveLink');
+      driveLinkEl.href = driveUrl;
+      driveLinkEl.classList.toggle('hidden', driveUrl === '#');
+
       document.getElementById('lbTitle').textContent = `${identifier} — Photo ${index + 1} of ${items.length}`;
       document.getElementById('lbMeta').textContent = `Date: ${current.visit_date || 'N/A'} | Stage: ${current.stage || 'N/A'} | Dressing: ${current.solution || 'N/A'}`;
 
-      const lbImg = document.getElementById('lbImage');
+      const stage = document.querySelector('.lightbox-stage');
+      stage.querySelectorAll('.img-fallback').forEach(el => el.remove());
+      let lbImg = document.getElementById('lbImage');
+      if (!lbImg) {
+        lbImg = document.createElement('img');
+        lbImg.id = 'lbImage';
+        lbImg.alt = 'Wound progression photo';
+        stage.insertBefore(lbImg, stage.querySelector('.nav-arrow.next'));
+      }
       lbImg.removeAttribute('data-fallback-done');
       lbImg.onerror = () => handleImgError(lbImg, current.photo_url);
       lbImg.src = toDisplayImageUrl(current.photo_url);
@@ -562,7 +871,7 @@ const name = document.getElementById('ptName').value.trim();
       const thumbsEl = document.getElementById('lbThumbs');
       thumbsEl.innerHTML = items.map((item, i) => `
         <div class="lightbox-thumb ${i === index ? 'active' : ''}" onclick="openLightbox('${escapeAttr(identifier)}', ${i})">
-          <img src="${toDisplayImageUrl(item.photo_url)}" alt="Visit ${item.visit_date || i + 1}" onerror="handleImgError(this, '${escapeAttr(item.photo_url)}')" />
+          <img src="${escapeAttr(toDisplayImageUrl(item.photo_url))}" alt="Visit ${escapeAttr(item.visit_date || String(i + 1))}" onerror="handleImgError(this, '${escapeAttr(item.photo_url)}')" />
         </div>
       `).join('');
       thumbsEl.children[index]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
