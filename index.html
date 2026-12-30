@@ -854,7 +854,7 @@
           photo_mime
         };
 
-        const result = await postWithTimeout(API_, payload);
+        const result = await postWithTimeout(API_URL, payload);
         clearPhotoPreview();
         statusEl.textContent = 'Saved and synced to Google Sheet.';
 
