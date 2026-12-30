@@ -223,8 +223,26 @@
   <script>
     const API_URL = 'https://script.google.com/a/macros/moh.gov.my/s/AKfycbwtiuS_JCBtkHPJ0jOG0ZacIY74kO3_BqMOyFpDKpPj5wDLNKZ1vQjbxP6SM0uDSdm6yA/exec';
     const SAMPLE_FLAG_KEY = 'kkkl_sample_cleared_v1';
+    const CLINIC_TOKEN_KEY = 'kkkl_clinic_token_v1';
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
     const RECOMMENDED_MAX_DIM = 1920;
+
+    function getClinicToken(forcePrompt = false) {
+      let token = forcePrompt ? '' : (sessionStorage.getItem(CLINIC_TOKEN_KEY) || '');
+      if (!token) {
+        token = (window.prompt('Enter clinic API token (matches CLINIC_TOKEN in Apps Script):') || '').trim();
+        if (token) {
+          sessionStorage.setItem(CLINIC_TOKEN_KEY, token);
+        } else {
+          sessionStorage.removeItem(CLINIC_TOKEN_KEY);
+        }
+      }
+      return token;
+    }
+
+    function clearClinicToken() {
+      sessionStorage.removeItem(CLINIC_TOKEN_KEY);
+    }
 
     function normalizeIc12(raw) {
       return String(raw || '').replace(/\D+/g, '').slice(0, 12);
@@ -321,7 +339,7 @@
 
     function isApiConfigured() {
       const u = String(API_URL || '').trim();
-      return u.startsWith('https://script.google.com/macros/s/') && u.endsWith('/exec');
+      return /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+\/)?s\/[^/]+\/exec$/.test(u);
     }
 
     function buildSummaryFromPatients(patients, assessments) {
@@ -398,6 +416,7 @@
 
     function logout() {
       isAuthenticated = false;
+      clearClinicToken();
       closeLightbox();
       document.getElementById('user').value = '';
       document.getElementById('pass').value = '';
@@ -443,7 +462,7 @@
       img.replaceWith(fallback);
     }
 
-    async function hydrateDriveImage(img, rawUrl) {
+    async function hydrateDriveImage(img, rawUrl, retryOnAuth = true) {
       if (!img || !rawUrl) return;
       if (String(rawUrl).startsWith('data:image/')) {
         img.src = rawUrl;
@@ -467,10 +486,25 @@
           handleImgError(img, rawUrl);
           return;
         }
+        const token = getClinicToken();
+        if (!token) {
+          handleImgError(img, rawUrl);
+          return;
+        }
         try {
-          const res = await fetch(`${API_URL}?action=photo&id=${encodeURIComponent(id)}`, { redirect: 'follow' });
+          const res = await fetch(
+            `${API_URL}?action=photo&id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
+            { redirect: 'follow' }
+          );
           const data = await res.json();
           if (!data || data.ok === false || !data.base64) {
+            if (retryOnAuth && data && /unauthorized/i.test(String(data.error || ''))) {
+              clearClinicToken();
+              const freshToken = getClinicToken(true);
+              if (freshToken) {
+                return hydrateDriveImage(img, rawUrl, false);
+              }
+            }
             handleImgError(img, rawUrl);
             return;
           }
@@ -503,14 +537,19 @@
       return escapeHtml(str);
     }
 
-    async function postWithTimeout(url, payload, timeoutMs = 45000) {
+    async function postWithTimeout(url, payload, timeoutMs = 45000, retryOnAuth = true) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
+        const bodyPayload = {
+          ...payload,
+          token: payload && payload.token ? payload.token : getClinicToken()
+        };
+
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(bodyPayload),
           signal: controller.signal,
           redirect: 'follow'
         });
@@ -518,7 +557,16 @@
         let json;
         try { json = JSON.parse(text); } catch { json = null; }
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 180)}`);
-        if (json && json.ok === false) throw new Error(json.error || 'Apps Script rejected request');
+        if (json && json.ok === false) {
+          if (retryOnAuth && /unauthorized/i.test(String(json.error || ''))) {
+            clearClinicToken();
+            const freshToken = getClinicToken(true);
+            if (freshToken) {
+              return postWithTimeout(url, { ...payload, token: freshToken }, timeoutMs, false);
+            }
+          }
+          throw new Error(json.error || 'Apps Script rejected request');
+        }
         return json || { ok: true };
       } finally {
         clearTimeout(timer);
@@ -537,7 +585,7 @@
         return;
       }
       try {
-        const res = await fetch(`${API_URL}?action=public`);
+        const res = await fetch(`${API_URL}?action=public`, { redirect: 'follow' });
         const data = await res.json();
         if (data.ok === false) throw new Error(data.error || 'Public API error');
         usingSampleData = false;
@@ -559,7 +607,7 @@
       }
     }
 
-    async function loadAdmin() {
+    async function loadAdmin(retryOnAuth = true) {
       if (!isApiConfigured()) {
         if (isSampleCleared()) {
           usingSampleData = false;
@@ -572,10 +620,26 @@
         }
         return;
       }
+
+      const token = getClinicToken();
+      if (!token) {
+        document.getElementById('statusMsg').textContent = 'Clinic API token is required to load Admin data.';
+        return;
+      }
+
       try {
-        const res = await fetch(`${API_URL}?action=admin`);
+        const res = await fetch(`${API_URL}?action=admin&token=${encodeURIComponent(token)}`, {
+          redirect: 'follow'
+        });
         const data = await res.json();
-        if (data.ok === false) throw new Error(data.error || 'Admin API error');
+        if (data.ok === false) {
+          if (retryOnAuth && /unauthorized/i.test(String(data.error || ''))) {
+            clearClinicToken();
+            const freshToken = getClinicToken(true);
+            if (freshToken) return loadAdmin(false);
+          }
+          throw new Error(data.error || 'Admin API error');
+        }
         usingSampleData = false;
         allPatients = data.patients || [];
         allAssessments = data.assessments || [];
@@ -842,8 +906,15 @@
           statusEl.textContent = 'Saving record to Google Sheet...';
         }
 
+        const token = getClinicToken();
+        if (!token) {
+          statusEl.textContent = 'Clinic API token is required to save.';
+          return;
+        }
+
         const payload = {
           action: 'register_or_log',
+          token,
           name,
           ic_number: ic12,
           visit_date: document.getElementById('visitDate').value || uploadedAt.slice(0, 10),
