@@ -77,7 +77,9 @@
           <div><canvas id="stageChart"></canvas></div>
           <div><canvas id="solutionChart"></canvas></div>
         </div>
-      </div>
+        <div id="chartFallback" class="muted hidden" style="margin-top:10px;">
+          Charts unavailable (Chart.js did not load). Admin portal and patient directory remain unaffected.
+        </div>
     </section>
 
     <!-- ADMIN GATE -->
@@ -602,6 +604,23 @@
       }
     }
 
+    function renderSummaryFallback(summary) {
+      const fallback = document.getElementById('chartFallback');
+      if (!fallback) return;
+      const stages = Object.entries(summary?.by_stage || {})
+        .map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(String(v))}`)
+        .join(', ');
+      const solutions = Object.entries(summary?.by_solution || {})
+        .map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(String(v))}`)
+        .join(', ');
+
+      fallback.innerHTML =
+        `Charts unavailable (Chart.js failed to load). Admin portal and directory still work.` +
+        (stages || solutions
+          ? `<br><strong>Summary:</strong> Stages [${stages || 'none'}] · Solutions [${solutions || 'none'}]`
+          : '');
+      fallback.classList.remove('hidden');
+      
     function renderCharts(summary) {
       const sLabels = Object.keys(summary.by_stage || {});
       const sVals = Object.values(summary.by_stage || {});
