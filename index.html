@@ -258,11 +258,19 @@
   </div>
 
   <script>
-    const API_URL = 'https://script.google.com/macros/s/AKfycbxUXXz2jYlcOuFm2OpE-UgPUrlNC5h8WObEPjOGk2MGjwyM4Qb0XwNEpqO3G7fTVUr3/exec';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbzsA5EJv6xMJkT7e-MRgosLJlyHSnLgi0-dt_IHPR4Ckl7X8RZLV8dixZOLmwDIytwM2w/exec';
     const SAMPLE_FLAG_KEY = 'kkkl_sample_cleared_v1';
     const CLINIC_TOKEN_KEY = 'kkkl_clinic_token_v1';
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
     const RECOMMENDED_MAX_DIM = 1920;
+
+    const KNOWN_WOUND_TYPES = new Set([
+      'Traumatic', 'Diabetic Ulcer', 'Surgical Wounds', 'Surgical Site Infection (SSI)',
+      'Pressure Injury', 'Burns', 'Vascular Ulcer', 'Cancer Wound', 'Atypical Wounds', 'Others'
+    ]);
+    const KNOWN_STAGES = new Set([
+      'Stage 1', 'Stage 2', 'Stage 3', 'Stage 4', 'Unstageable', 'Healing'
+    ]);
 
     function getClinicToken() {
       return (sessionStorage.getItem(CLINIC_TOKEN_KEY) || '').trim();
@@ -472,12 +480,69 @@
       if (!urlOrId) return '';
       const str = String(urlOrId).trim();
       if (str.startsWith('data:image/')) return '';
-      const dMatch = str.match(/\/d\/([-\w]{25,})/);
-      if (dMatch) return dMatch[1];
-      const idParam = str.match(/[?&]id=([-\w]{25,})/);
-      if (idParam) return idParam[1];
-      const rawMatch = str.match(/^[-\w]{25,}$/);
+      const patterns = [
+        /\/file\/d\/([-\w]{15,})/,
+        /\/d\/([-\w]{15,})/,
+        /[?&]id=([-\w]{15,})/,
+        /\/folders\/([-\w]{15,})/
+      ];
+      for (const re of patterns) {
+        const m = str.match(re);
+        if (m) return m[1];
+      }
+      const rawMatch = str.match(/^[-\w]{15,}$/);
       return rawMatch ? rawMatch[0] : '';
+    }
+
+    function resolveAssessmentPhotoUrl(a) {
+      if (!a) return '';
+      const candidates = [a.photo_url, a.notes, a.photo_file_id, a.photo_id];
+      for (const val of candidates) {
+        if (typeof val !== 'string') continue;
+        const trimmed = val.trim();
+        if (!trimmed) continue;
+        if (trimmed.startsWith('data:image/') || trimmed.includes('drive.google.com') || extractDriveId(trimmed)) {
+          return trimmed;
+        }
+      }
+      return '';
+    }
+
+    function normalizeAssessmentFields(a) {
+      const resolvedPhotoUrl = resolveAssessmentPhotoUrl(a);
+      let woundType = String(a?.wound_type || '').trim();
+      let stage = String(a?.stage || '').trim();
+      let solution = String(a?.solution || '').trim();
+      const rawPhotoUrl = String(a?.photo_url || '').trim();
+      const rawNotes = String(a?.notes || '').trim();
+
+      // Detect shifted columns (e.g. AS-1798615424175 where Drive link landed in notes)
+      const isShifted =
+        !woundType &&
+        KNOWN_WOUND_TYPES.has(stage) &&
+        KNOWN_STAGES.has(solution) &&
+        rawPhotoUrl &&
+        !rawPhotoUrl.includes('drive.google.com') &&
+        !extractDriveId(rawPhotoUrl) &&
+        (rawNotes.includes('drive.google.com') || !!extractDriveId(rawNotes));
+
+      if (isShifted) {
+        woundType = stage;
+        stage = solution;
+        solution = rawPhotoUrl;
+      }
+
+      const displayNotes = rawNotes === resolvedPhotoUrl ? '' : rawNotes;
+
+      return {
+        ...a,
+        wound_type: woundType,
+        stage,
+        solution,
+        photo_url: resolvedPhotoUrl,
+        notes: displayNotes,
+        visit_date: String(a?.visit_date || '').slice(0, 10)
+      };
     }
 
     function toDriveViewUrl(urlOrId) {
@@ -493,7 +558,7 @@
       return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1200` : urlOrId;
     }
 
-    function handleImgError(img, rawUrl) {
+    function handleImgError(img, rawUrl, reason = 'Unavailable inline.') {
       if (!img || img.dataset.fallbackDone) return;
       img.dataset.fallbackDone = '1';
       img.onerror = null;
@@ -501,8 +566,8 @@
       const fallback = document.createElement('div');
       fallback.className = 'img-fallback';
       fallback.innerHTML = viewUrl === '#'
-        ? 'Preview unavailable'
-        : `Unavailable inline.<br><a href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener">Open in Drive</a>`;
+        ? escapeHtml(reason)
+        : `${escapeHtml(reason)}<br><a href="${escapeAttr(viewUrl)}" target="_blank" rel="noopener">Open in Drive</a>`;
       img.replaceWith(fallback);
     }
 
@@ -515,12 +580,12 @@
 
       const id = extractDriveId(rawUrl);
       if (!id) {
-        handleImgError(img, rawUrl);
+        handleImgError(img, rawUrl, 'Invalid Drive ID.');
         return;
       }
 
       if (photoDataCache.has(id)) {
-        img.onerror = () => handleImgError(img, rawUrl);
+        img.onerror = () => handleImgError(img, rawUrl, 'Cached image failed.');
         img.src = photoDataCache.get(id);
         return;
       }
@@ -532,21 +597,23 @@
             `${API_URL}?action=photo&id=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}`,
             { redirect: 'follow' }
           );
-          const data = await res.json();
-          if (data && data.ok !== false && data.base64) {
+          const text = await res.text();
+          let data = null;
+          try { data = JSON.parse(text); } catch { data = null; }
+          if (res.ok && data && data.ok !== false && data.base64) {
             const dataUrl = `data:${data.mime || 'image/jpeg'};base64,${data.base64}`;
             photoDataCache.set(id, dataUrl);
-            img.onerror = () => handleImgError(img, rawUrl);
+            img.onerror = () => handleImgError(img, rawUrl, 'Render failed.');
             img.src = dataUrl;
             return;
           }
-          console.warn('Photo proxy returned error:', data && data.error ? data.error : 'no base64');
+          console.warn('Photo proxy returned error:', data && data.error ? data.error : `HTTP ${res.status}`);
         } catch (err) {
           console.error('Photo proxy fetch failed:', err);
         }
       }
 
-      img.onerror = () => handleImgError(img, rawUrl);
+      img.onerror = () => handleImgError(img, rawUrl, 'Unavailable inline.');
       img.src = toDisplayImageUrl(rawUrl);
     }
 
@@ -654,7 +721,7 @@
         }
         usingSampleData = false;
         allPatients = data.patients || [];
-        allAssessments = data.assessments || [];
+        allAssessments = (data.assessments || []).map(normalizeAssessmentFields);
         directoryStore.clear();
         setSourceIndicators(
           allPatients.length ? 'Live Google Sheet' : 'Live Google Sheet (Empty)',
@@ -744,8 +811,13 @@
       const digitsOnly = rawQuery.replace(/\D+/g, '');
 
       return allPatients.filter(p => {
-        if (woundTypeFilter !== 'ALL' && String(p.wound_type || '') !== woundTypeFilter) return false;
-        if (stageFilter !== 'ALL' && String(p.latest_stage || '') !== stageFilter) return false;
+        const patientLogs = allAssessments.filter(a => a.identifier === p.identifier);
+        const latestLog = patientLogs[patientLogs.length - 1];
+        const effectiveWoundType = String(p.wound_type || latestLog?.wound_type || '');
+        const effectiveStage = String(p.latest_stage || latestLog?.stage || '');
+
+        if (woundTypeFilter !== 'ALL' && effectiveWoundType !== woundTypeFilter) return false;
+        if (stageFilter !== 'ALL' && effectiveStage !== stageFilter) return false;
         if (!rawQuery) return true;
         const identifier = String(p.identifier || '').toLowerCase();
         const patientId = String(p.patient_id || '').toLowerCase();
@@ -793,6 +865,7 @@
       tbody.innerHTML = pagePatients.map(p => {
         const logs = allAssessments
           .filter(a => a.identifier === p.identifier)
+          .map(normalizeAssessmentFields)
           .sort((a, b) => String(a.visit_date || '').localeCompare(String(b.visit_date || '')));
         const photoLogs = logs.filter(l => l.photo_url);
         directoryStore.set(p.identifier, photoLogs);
@@ -814,13 +887,15 @@
           ? `<button class="secondary" onclick="openLightbox('${escapeAttr(p.identifier)}', ${photoLogs.length - 1})">Scroll Photos (${photoLogs.length})</button>`
           : `<span class="muted">No photos</span>`;
 
-        const woundTypeText = p.wound_type || logs[logs.length - 1]?.wound_type || '';
+        const latestLog = logs[logs.length - 1];
+        const woundTypeText = p.wound_type || latestLog?.wound_type || '';
+        const stageText = p.latest_stage || latestLog?.stage || '';
 
         return `
           <tr>
             <td><strong>${escapeHtml(p.identifier)}</strong></td>
             <td>${escapeHtml(woundTypeText)}</td>
-            <td>${escapeHtml(p.latest_stage || '')}</td>
+            <td>${escapeHtml(stageText)}</td>
             <td><div class="strip">${strip}</div></td>
             <td>${viewerBtn}</td>
             <td><button class="danger" onclick="deletePatient('${escapeAttr(p.patient_id || '')}', '${escapeAttr(p.identifier)}')">Delete</button></td>
@@ -1002,7 +1077,7 @@
     }
 
     function openLightbox(identifier, startIndex = 0) {
-      const items = directoryStore.get(identifier) || [];
+      const items = (directoryStore.get(identifier) || []).map(normalizeAssessmentFields);
       if (!items.length) return;
       lightboxState = { identifier, items, index: Math.max(0, Math.min(startIndex, items.length - 1)) };
       document.getElementById('lightbox').classList.remove('hidden');
@@ -1026,7 +1101,7 @@
 
     function renderLightbox() {
       const { identifier, items, index } = lightboxState;
-      const current = items[index];
+      const current = normalizeAssessmentFields(items[index]);
       const driveUrl = toDriveViewUrl(current.photo_url);
       const driveLinkEl = document.getElementById('lbDriveLink');
       driveLinkEl.href = driveUrl;
@@ -1049,11 +1124,14 @@
       hydrateDriveImage(lbImg, current.photo_url);
 
       const thumbsEl = document.getElementById('lbThumbs');
-      thumbsEl.innerHTML = items.map((item, i) => `
-        <div class="lightbox-thumb ${i === index ? 'active' : ''}" onclick="openLightbox('${escapeAttr(identifier)}', ${i})">
-          <img data-drive-url="${escapeAttr(item.photo_url)}" alt="Visit ${escapeAttr(item.visit_date || String(i + 1))}" />
-        </div>
-      `).join('');
+      thumbsEl.innerHTML = items.map((item, i) => {
+        const norm = normalizeAssessmentFields(item);
+        return `
+          <div class="lightbox-thumb ${i === index ? 'active' : ''}" onclick="openLightbox('${escapeAttr(identifier)}', ${i})">
+            <img data-drive-url="${escapeAttr(norm.photo_url)}" alt="Visit ${escapeAttr(norm.visit_date || String(i + 1))}" />
+          </div>
+        `;
+      }).join('');
       hydrateVisibleDriveImages(thumbsEl);
       thumbsEl.children[index]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
