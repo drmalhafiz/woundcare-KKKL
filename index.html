@@ -117,13 +117,33 @@
             <input id="ptName" placeholder="Patient Name" />
             <input id="ptIc" inputmode="numeric" maxlength="12" placeholder="12-digit IC (no spaces)" oninput="this.value = normalizeIc12(this.value)" style="width:205px" />
             <input id="visitDate" type="date" />
-            <select id="stage">
+            <select id="woundType" title="Type of Wound">
+              <option>Traumatic</option>
+              <option>Diabetic Ulcer</option>
+              <option>Surgical Wounds</option>
+              <option>Surgical Site Infection (SSI)</option>
+              <option>Pressure Injury</option>
+              <option>Burns</option>
+              <option>Vascular Ulcer</option>
+              <option>Cancer Wound</option>
+              <option>Atypical Wounds</option>
+              <option>Others</option>
+            </select>
+            <select id="stage" title="Staging">
               <option>Stage 1</option><option>Stage 2</option><option>Stage 3</option>
               <option>Stage 4</option><option>Unstageable</option><option>Healing</option>
             </select>
-            <select id="solution">
-              <option>Normal Saline (0.9%)</option><option>Hydrogel</option>
-              <option>Silver Dressing</option><option>Povidone-Iodine</option><option>Foam</option>
+            <select id="solution" title="Type of Solution / Dressing">
+              <option>Non Antiseptic Solution</option>
+              <option>Antiseptic Solution</option>
+              <option>Antimicrobial Solution</option>
+              <option>Primary Dressing</option>
+              <option>Secondary Dressing</option>
+              <option>Normal Saline (0.9%)</option>
+              <option>Hydrogel</option>
+              <option>Silver Dressing</option>
+              <option>Povidone-Iodine</option>
+              <option>Foam</option>
             </select>
           </div>
           <div class="row">
@@ -151,6 +171,22 @@
           <div class="directory-toolbar">
             <div class="row" style="margin-bottom:0;">
               <input id="searchInput" type="search" placeholder="Search name or 12-digit IC..." oninput="onFilterChange()" style="min-width:220px;" />
+              <label class="muted" style="display:flex;align-items:center;gap:6px;">
+                Wound Type:
+                <select id="woundTypeFilter" onchange="onFilterChange()">
+                  <option value="ALL" selected>All Wound Types</option>
+                  <option>Traumatic</option>
+                  <option>Diabetic Ulcer</option>
+                  <option>Surgical Wounds</option>
+                  <option>Surgical Site Infection (SSI)</option>
+                  <option>Pressure Injury</option>
+                  <option>Burns</option>
+                  <option>Vascular Ulcer</option>
+                  <option>Cancer Wound</option>
+                  <option>Atypical Wounds</option>
+                  <option>Others</option>
+                </select>
+              </label>
               <label class="muted" style="display:flex;align-items:center;gap:6px;">
                 Stage:
                 <select id="stageFilter" onchange="onFilterChange()">
@@ -184,8 +220,9 @@
               <thead>
                 <tr>
                   <th>Identifier</th>
-                  <th>Latest Stage</th>
-                  <th>Serial Photos & Solution Used</th>
+                  <th>Type of Wound</th>
+                  <th>Staging</th>
+                  <th>Type of Solution / Dressing & Serial Photos</th>
                   <th>Photo Viewer</th>
                   <th>Action</th>
                 </tr>
@@ -297,26 +334,26 @@
     }
 
     const SAMPLE_PATIENTS = [
-      { patient_id: 'PT-SMP-01', identifier: 'Ahmad Razak - 850412024821', latest_stage: 'Healing', latest_solution: 'Hydrogel' },
-      { patient_id: 'PT-SMP-02', identifier: 'Siti Aminah - 900105029104', latest_stage: 'Stage 2', latest_solution: 'Normal Saline (0.9%)' },
-      { patient_id: 'PT-SMP-03', identifier: 'Muthu Krishnan - 780922023379', latest_stage: 'Stage 3', latest_solution: 'Silver Dressing' },
-      { patient_id: 'PT-SMP-04', identifier: 'Lim Mei Ling - 940318027540', latest_stage: 'Stage 1', latest_solution: 'Foam' },
-      { patient_id: 'PT-SMP-05', identifier: 'Zainab Hassan - 691129026028', latest_stage: 'Stage 4', latest_solution: 'Povidone-Iodine' },
-      { patient_id: 'PT-SMP-06', identifier: 'Ramesh Nair - 820714021953', latest_stage: 'Unstageable', latest_solution: 'Hydrogel' }
+      { patient_id: 'PT-SMP-01', identifier: 'Ahmad Razak - 850412024821', wound_type: 'Diabetic Ulcer', latest_stage: 'Healing', latest_solution: 'Hydrogel' },
+      { patient_id: 'PT-SMP-02', identifier: 'Siti Aminah - 900105029104', wound_type: 'Surgical Wounds', latest_stage: 'Stage 2', latest_solution: 'Non Antiseptic Solution' },
+      { patient_id: 'PT-SMP-03', identifier: 'Muthu Krishnan - 780922023379', wound_type: 'Surgical Site Infection (SSI)', latest_stage: 'Stage 3', latest_solution: 'Antimicrobial Solution' },
+      { patient_id: 'PT-SMP-04', identifier: 'Lim Mei Ling - 940318027540', wound_type: 'Traumatic', latest_stage: 'Stage 1', latest_solution: 'Primary Dressing' },
+      { patient_id: 'PT-SMP-05', identifier: 'Zainab Hassan - 691129026028', wound_type: 'Pressure Injury', latest_stage: 'Stage 4', latest_solution: 'Antiseptic Solution' },
+      { patient_id: 'PT-SMP-06', identifier: 'Ramesh Nair - 820714021953', wound_type: 'Vascular Ulcer', latest_stage: 'Unstageable', latest_solution: 'Secondary Dressing' }
     ];
 
     const SAMPLE_ASSESSMENTS = [
-      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-11-12', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('4821 · Visit 1', '#991b1b') },
-      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-12-01', stage: 'Stage 2', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 2', '#b45309') },
-      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-12-20', stage: 'Healing', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 3', '#0f766e') },
-      { identifier: 'Siti Aminah - 900105029104', visit_date: '2026-11-28', stage: 'Stage 3', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('9104 · Visit 1', '#991b1b') },
-      { identifier: 'Siti Aminah - 900105029104', visit_date: '2026-12-18', stage: 'Stage 2', solution: 'Normal Saline (0.9%)', photo_url: makeSampleSvg('9104 · Visit 2', '#b45309') },
-      { identifier: 'Muthu Krishnan - 780922023379', visit_date: '2026-12-05', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('3379 · Visit 1', '#7f1d1d') },
-      { identifier: 'Muthu Krishnan - 780922023379', visit_date: '2026-12-22', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('3379 · Visit 2', '#991b1b') },
-      { identifier: 'Lim Mei Ling - 940318027540', visit_date: '2026-12-10', stage: 'Stage 2', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 1', '#b45309') },
-      { identifier: 'Lim Mei Ling - 940318027540', visit_date: '2026-12-26', stage: 'Stage 1', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 2', '#0369a1') },
-      { identifier: 'Zainab Hassan - 691129026028', visit_date: '2026-12-14', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('6028 · Visit 1', '#7f1d1d') },
-      { identifier: 'Ramesh Nair - 820714021953', visit_date: '2026-12-19', stage: 'Unstageable', solution: 'Hydrogel', photo_url: makeSampleSvg('1953 · Visit 1', '#334155') }
+      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-11-12', wound_type: 'Diabetic Ulcer', stage: 'Stage 3', solution: 'Antimicrobial Solution', photo_url: makeSampleSvg('4821 · Visit 1', '#991b1b') },
+      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-12-01', wound_type: 'Diabetic Ulcer', stage: 'Stage 2', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 2', '#b45309') },
+      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-12-20', wound_type: 'Diabetic Ulcer', stage: 'Healing', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 3', '#0f766e') },
+      { identifier: 'Siti Aminah - 900105029104', visit_date: '2026-11-28', wound_type: 'Surgical Wounds', stage: 'Stage 3', solution: 'Antiseptic Solution', photo_url: makeSampleSvg('9104 · Visit 1', '#991b1b') },
+      { identifier: 'Siti Aminah - 900105029104', visit_date: '2026-12-18', wound_type: 'Surgical Wounds', stage: 'Stage 2', solution: 'Non Antiseptic Solution', photo_url: makeSampleSvg('9104 · Visit 2', '#b45309') },
+      { identifier: 'Muthu Krishnan - 780922023379', visit_date: '2026-12-05', wound_type: 'Surgical Site Infection (SSI)', stage: 'Stage 4', solution: 'Antiseptic Solution', photo_url: makeSampleSvg('3379 · Visit 1', '#7f1d1d') },
+      { identifier: 'Muthu Krishnan - 780922023379', visit_date: '2026-12-22', wound_type: 'Surgical Site Infection (SSI)', stage: 'Stage 3', solution: 'Antimicrobial Solution', photo_url: makeSampleSvg('3379 · Visit 2', '#991b1b') },
+      { identifier: 'Lim Mei Ling - 940318027540', visit_date: '2026-12-10', wound_type: 'Traumatic', stage: 'Stage 2', solution: 'Primary Dressing', photo_url: makeSampleSvg('7540 · Visit 1', '#b45309') },
+      { identifier: 'Lim Mei Ling - 940318027540', visit_date: '2026-12-26', wound_type: 'Traumatic', stage: 'Stage 1', solution: 'Primary Dressing', photo_url: makeSampleSvg('7540 · Visit 2', '#0369a1') },
+      { identifier: 'Zainab Hassan - 691129026028', visit_date: '2026-12-14', wound_type: 'Pressure Injury', stage: 'Stage 4', solution: 'Antiseptic Solution', photo_url: makeSampleSvg('6028 · Visit 1', '#7f1d1d') },
+      { identifier: 'Ramesh Nair - 820714021953', visit_date: '2026-12-19', wound_type: 'Vascular Ulcer', stage: 'Unstageable', solution: 'Secondary Dressing', photo_url: makeSampleSvg('1953 · Visit 1', '#334155') }
     ];
 
     let stageChart, solutionChart;
@@ -716,23 +753,25 @@
       if (stageCtx) {
         stageChart = new Chart(stageCtx, {
           type: 'bar',
-          data: { labels: sLabels, datasets: [{ label: 'Wound Staging', data: sVals, backgroundColor: '#0f766e' }] }
+          data: { labels: sLabels, datasets: [{ label: 'Staging', data: sVals, backgroundColor: '#0f766e' }] }
         });
       }
       if (solutionCtx) {
         solutionChart = new Chart(solutionCtx, {
           type: 'doughnut',
-          data: { labels: solLabels, datasets: [{ label: 'Dressing Solution', data: solVals }] }
+          data: { labels: solLabels, datasets: [{ label: 'Type of Solution / Dressing', data: solVals }] }
         });
       }
     }
 
     function getFilteredPatients() {
       const rawQuery = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+      const woundTypeFilter = document.getElementById('woundTypeFilter')?.value || 'ALL';
       const stageFilter = document.getElementById('stageFilter')?.value || 'ALL';
       const digitsOnly = rawQuery.replace(/\D+/g, '');
 
       return allPatients.filter(p => {
+        if (woundTypeFilter !== 'ALL' && String(p.wound_type || '') !== woundTypeFilter) return false;
         if (stageFilter !== 'ALL' && String(p.latest_stage || '') !== stageFilter) return false;
         if (!rawQuery) return true;
         const identifier = String(p.identifier || '').toLowerCase();
@@ -774,7 +813,7 @@
 
       const tbody = document.getElementById('directoryBody');
       if (pagePatients.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px;">No patients to display.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">No patients to display.</td></tr>`;
         return;
       }
 
@@ -802,9 +841,12 @@
           ? `<button class="secondary" onclick="openLightbox('${escapeAttr(p.identifier)}', ${photoLogs.length - 1})">Scroll Photos (${photoLogs.length})</button>`
           : `<span class="muted">No photos</span>`;
 
+        const woundTypeText = p.wound_type || logs[logs.length - 1]?.wound_type || '';
+
         return `
           <tr>
             <td><strong>${escapeHtml(p.identifier)}</strong></td>
+            <td>${escapeHtml(woundTypeText)}</td>
             <td>${escapeHtml(p.latest_stage || '')}</td>
             <td><div class="strip">${strip}</div></td>
             <td>${viewerBtn}</td>
@@ -921,6 +963,7 @@
           ic_number: ic12,
           visit_date: document.getElementById('visitDate').value || uploadedAt.slice(0, 10),
           uploaded_at: uploadedAt,
+          wound_type: document.getElementById('woundType').value,
           stage: document.getElementById('stage').value,
           solution: document.getElementById('solution').value,
           photo_base64,
@@ -1023,7 +1066,7 @@
       driveLinkEl.classList.toggle('hidden', driveUrl === '#');
 
       document.getElementById('lbTitle').textContent = `${identifier} — Photo ${index + 1} of ${items.length}`;
-      document.getElementById('lbMeta').textContent = `Date: ${current.visit_date || 'N/A'} | Stage: ${current.stage || 'N/A'} | Dressing: ${current.solution || 'N/A'}`;
+      document.getElementById('lbMeta').textContent = `Date: ${current.visit_date || 'N/A'} | Wound: ${current.wound_type || 'N/A'} | Staging: ${current.stage || 'N/A'} | Solution/Dressing: ${current.solution || 'N/A'}`;
 
       const stage = document.querySelector('.lightbox-stage');
       stage.querySelectorAll('.img-fallback').forEach(el => el.remove());
