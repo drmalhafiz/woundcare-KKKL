@@ -101,8 +101,8 @@
             <div id="adminSourceNote" class="muted"></div>
           </div>
           <div class="row" style="margin-bottom:0;">
-            <button class="secondary" onclick="useSampleData()">Load Sample (6)</button>
-            <button class="secondary" onclick="clearSampleData()">Clear Sample Data</button>
+            <button class="secondary" onclick="loadSampleData(true)">Load Sample (6)</button>
+            <button class="danger" onclick="clearSampleDataPermanently()">Clear Sample Data</button>
             <button id="refreshBtn" class="primary" onclick="refreshStatus()">Refresh Status</button>
             <button class="secondary" onclick="logout()">Log Out</button>
           </div>
@@ -112,7 +112,7 @@
           <h3>Register Patient / Log Serial Dressing</h3>
           <div class="row">
             <input id="ptName" placeholder="Patient Name" />
-            <input id="ptIC" placeholder="IC (e.g. xxxxxxxxxxxx )" maxlength="12" style="width:110px" />
+            <input id="ptIc" inputmode="numeric" maxlength="12" placeholder="12-digit IC (no spaces)" oninput="this.value = normalizeIc12(this.value)" style="width:205px" />
             <input id="visitDate" type="date" />
             <select id="stage">
               <option>Stage 1</option><option>Stage 2</option><option>Stage 3</option>
@@ -131,7 +131,7 @@
             <span id="photoFileName" class="muted">No photo selected</span>
             <button id="saveBtn" class="primary" onclick="saveEntry()">Save Entry</button>
           </div>
-          <div class="muted">Max file size: 5 MB. Recommended: 1280×960 to 1920×1080 px (JPEG).</div>
+          <div class="muted">Max file size: 5 MB. A timestamp is automatically stamped onto the photo before upload.</div>
           <div id="photoPreviewWrap" class="row hidden" style="margin-top:8px;">
             <img id="photoPreviewImg" src="" alt="Selected wound photo preview" style="width:140px;height:96px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;" />
             <div>
@@ -147,7 +147,7 @@
           <h3>Patient Directory</h3>
           <div class="directory-toolbar">
             <div class="row" style="margin-bottom:0;">
-              <input id="searchInput" type="search" placeholder="Search name or IC digits..." oninput="onFilterChange()" style="min-width:220px;" />
+              <input id="searchInput" type="search" placeholder="Search name or 12-digit IC..." oninput="onFilterChange()" style="min-width:220px;" />
               <label class="muted" style="display:flex;align-items:center;gap:6px;">
                 Stage:
                 <select id="stageFilter" onchange="onFilterChange()">
@@ -218,9 +218,58 @@
   </div>
 
   <script>
+    // Replace with your deployed Apps Script Web App /exec URL
     const API_URL = 'https://script.google.com/macros/s/AKfycbzX3runL5_ZWf4zL81okO5ib748ymhUg6onydYTKyt3qKdzqy26i_LKwe-kgXD_p-jx_w/exec';
+    const SAMPLE_FLAG_KEY = 'kkkl_sample_cleared_v1';
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
     const RECOMMENDED_MAX_DIM = 1920;
+
+    function normalizeIc12(raw) {
+      return String(raw || '').replace(/\D+/g, '').slice(0, 12);
+    }
+
+    function formatTimestamp(date = new Date()) {
+      const pad = n => String(n).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+             `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    async function stampPhotoWithTimestamp(file, timestampText) {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, RECOMMENDED_MAX_DIM / Math.max(bitmap.width, bitmap.height));
+      const width = Math.round(bitmap.width * scale);
+      const height = Math.round(bitmap.height * scale);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+
+      const fontSize = Math.max(18, Math.round(width * 0.024));
+      ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+      const padX = Math.round(fontSize * 0.6);
+      const padY = Math.round(fontSize * 0.4);
+      const textWidth = ctx.measureText(timestampText).width;
+      const boxW = textWidth + padX * 2;
+      const boxH = fontSize + padY * 2;
+      const x = width - boxW - Math.round(width * 0.02);
+      const y = height - boxH - Math.round(height * 0.02);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillRect(x, y, boxW, boxH);
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(timestampText, x + padX, y + boxH / 2);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      return {
+        base64: dataUrl.split(',')[1],
+        mime: 'image/jpeg',
+        previewUrl: dataUrl
+      };
+    }
 
     function makeSampleSvg(label, bg) {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"><rect width="100%" height="100%" fill="${bg}"/><text x="50%" y="46%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="24" font-weight="700">KKKL Wound Sample</text><text x="50%" y="60%" dominant-baseline="middle" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="18">${label}</text></svg>`;
@@ -228,31 +277,26 @@
     }
 
     const SAMPLE_PATIENTS = [
-      { patient_id: 'PT-SMP-01', identifier: 'Ahmad Razak - 4821', latest_stage: 'Healing', latest_solution: 'Hydrogel' },
-      { patient_id: 'PT-SMP-02', identifier: 'Siti Aminah - 9104', latest_stage: 'Stage 2', latest_solution: 'Normal Saline (0.9%)' },
-      { patient_id: 'PT-SMP-03', identifier: 'Muthu Krishnan - 3379', latest_stage: 'Stage 3', latest_solution: 'Silver Dressing' },
-      { patient_id: 'PT-SMP-04', identifier: 'Lim Mei Ling - 7540', latest_stage: 'Stage 1', latest_solution: 'Foam' },
-      { patient_id: 'PT-SMP-05', identifier: 'Zainab Hassan - 6028', latest_stage: 'Stage 4', latest_solution: 'Povidone-Iodine' },
-      { patient_id: 'PT-SMP-06', identifier: 'Ramesh Nair - 1953', latest_stage: 'Unstageable', latest_solution: 'Hydrogel' }
+      { patient_id: 'PT-SMP-01', identifier: 'Ahmad Razak - 850412024821', latest_stage: 'Healing', latest_solution: 'Hydrogel' },
+      { patient_id: 'PT-SMP-02', identifier: 'Siti Aminah - 900105029104', latest_stage: 'Stage 2', latest_solution: 'Normal Saline (0.9%)' },
+      { patient_id: 'PT-SMP-03', identifier: 'Muthu Krishnan - 780922023379', latest_stage: 'Stage 3', latest_solution: 'Silver Dressing' },
+      { patient_id: 'PT-SMP-04', identifier: 'Lim Mei Ling - 940318027540', latest_stage: 'Stage 1', latest_solution: 'Foam' },
+      { patient_id: 'PT-SMP-05', identifier: 'Zainab Hassan - 691129026028', latest_stage: 'Stage 4', latest_solution: 'Povidone-Iodine' },
+      { patient_id: 'PT-SMP-06', identifier: 'Ramesh Nair - 820714021953', latest_stage: 'Unstageable', latest_solution: 'Hydrogel' }
     ];
 
     const SAMPLE_ASSESSMENTS = [
-      { identifier: 'Ahmad Razak - 4821', visit_date: '2026-11-12', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('4821 · Visit 1', '#991b1b') },
-      { identifier: 'Ahmad Razak - 4821', visit_date: '2026-12-01', stage: 'Stage 2', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 2', '#b45309') },
-      { identifier: 'Ahmad Razak - 4821', visit_date: '2026-12-20', stage: 'Healing', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 3', '#0f766e') },
-
-      { identifier: 'Siti Aminah - 9104', visit_date: '2026-11-28', stage: 'Stage 3', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('9104 · Visit 1', '#991b1b') },
-      { identifier: 'Siti Aminah - 9104', visit_date: '2026-12-18', stage: 'Stage 2', solution: 'Normal Saline (0.9%)', photo_url: makeSampleSvg('9104 · Visit 2', '#b45309') },
-
-      { identifier: 'Muthu Krishnan - 3379', visit_date: '2026-12-05', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('3379 · Visit 1', '#7f1d1d') },
-      { identifier: 'Muthu Krishnan - 3379', visit_date: '2026-12-22', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('3379 · Visit 2', '#991b1b') },
-
-      { identifier: 'Lim Mei Ling - 7540', visit_date: '2026-12-10', stage: 'Stage 2', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 1', '#b45309') },
-      { identifier: 'Lim Mei Ling - 7540', visit_date: '2026-12-26', stage: 'Stage 1', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 2', '#0369a1') },
-
-      { identifier: 'Zainab Hassan - 6028', visit_date: '2026-12-14', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('6028 · Visit 1', '#7f1d1d') },
-
-      { identifier: 'Ramesh Nair - 1953', visit_date: '2026-12-19', stage: 'Unstageable', solution: 'Hydrogel', photo_url: makeSampleSvg('1953 · Visit 1', '#334155') }
+      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-11-12', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('4821 · Visit 1', '#991b1b') },
+      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-12-01', stage: 'Stage 2', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 2', '#b45309') },
+      { identifier: 'Ahmad Razak - 850412024821', visit_date: '2026-12-20', stage: 'Healing', solution: 'Hydrogel', photo_url: makeSampleSvg('4821 · Visit 3', '#0f766e') },
+      { identifier: 'Siti Aminah - 900105029104', visit_date: '2026-11-28', stage: 'Stage 3', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('9104 · Visit 1', '#991b1b') },
+      { identifier: 'Siti Aminah - 900105029104', visit_date: '2026-12-18', stage: 'Stage 2', solution: 'Normal Saline (0.9%)', photo_url: makeSampleSvg('9104 · Visit 2', '#b45309') },
+      { identifier: 'Muthu Krishnan - 780922023379', visit_date: '2026-12-05', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('3379 · Visit 1', '#7f1d1d') },
+      { identifier: 'Muthu Krishnan - 780922023379', visit_date: '2026-12-22', stage: 'Stage 3', solution: 'Silver Dressing', photo_url: makeSampleSvg('3379 · Visit 2', '#991b1b') },
+      { identifier: 'Lim Mei Ling - 940318027540', visit_date: '2026-12-10', stage: 'Stage 2', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 1', '#b45309') },
+      { identifier: 'Lim Mei Ling - 940318027540', visit_date: '2026-12-26', stage: 'Stage 1', solution: 'Foam', photo_url: makeSampleSvg('7540 · Visit 2', '#0369a1') },
+      { identifier: 'Zainab Hassan - 691129026028', visit_date: '2026-12-14', stage: 'Stage 4', solution: 'Povidone-Iodine', photo_url: makeSampleSvg('6028 · Visit 1', '#7f1d1d') },
+      { identifier: 'Ramesh Nair - 820714021953', visit_date: '2026-12-19', stage: 'Unstageable', solution: 'Hydrogel', photo_url: makeSampleSvg('1953 · Visit 1', '#334155') }
     ];
 
     let stageChart, solutionChart;
@@ -264,23 +308,19 @@
     let lightboxState = { identifier: '', items: [], index: 0 };
     let isAuthenticated = false;
 
-    let sampleDismissed = false;
-
-    function clearSampleData() {
-      if (!confirm('Clear sample patients and switch to empty live view?')) return;
-      sampleDismissed = true;
-      usingSampleData = false;
-      allPatients = [];
-      allAssessments = [];
-      currentPage = 1;
-      document.getElementById('publicSourceBadge').textContent = 'Live Google Sheet (Empty)';
-      document.getElementById('adminSourceNote').textContent =
-        'Sample data cleared. New entries will record to live mode once API_URL is set.';
-      renderCharts({ by_stage: {}, by_solution: {} });
-      renderDirectory();
-      document.getElementById('statusMsg').textContent = 'Sample data cleared. Ready for live entries.';
+    function isSampleCleared() {
+      return localStorage.getItem(SAMPLE_FLAG_KEY) === '1';
     }
-    
+
+    function setSampleCleared(cleared) {
+      localStorage.setItem(SAMPLE_FLAG_KEY, cleared ? '1' : '0');
+    }
+
+    function isApiConfigured() {
+      const u = String(API_URL || '').trim();
+      return u.startsWith('https://script.google.com/macros/s/') && u.endsWith('/exec');
+    }
+
     function buildSummaryFromPatients(patients, assessments) {
       const byStage = {};
       const bySolution = {};
@@ -296,36 +336,50 @@
       };
     }
 
-    function setSourceIndicators(isSample) {
-      usingSampleData = isSample;
+    function setSourceIndicators(modeText, noteText) {
       const badge = document.getElementById('publicSourceBadge');
       const note = document.getElementById('adminSourceNote');
-      if (badge) {
-        badge.textContent = isSample ? 'Sample Data (6 patients)' : 'Live Google Sheet';
-      }
-      if (note) {
-        note.textContent = isSample
-          ? 'Showing 6 built-in sample patients (API not configured or empty).'
-          : 'Connected to live Google Sheet backend.';
-      }
+      if (badge) badge.textContent = modeText;
+      if (note) note.textContent = noteText;
     }
 
-    function useSampleData() {
+    function loadSampleData(explicit = false) {
+      if (explicit) setSampleCleared(false);
+      usingSampleData = true;
       allPatients = SAMPLE_PATIENTS.map(p => ({ ...p }));
       allAssessments = SAMPLE_ASSESSMENTS.map(a => ({ ...a }));
       currentPage = 1;
-      setSourceIndicators(true);
+      setSourceIndicators(
+        'Sample Data (6 patients)',
+        'Viewing 6 sample patients. Click "Clear Sample Data" to erase permanently.'
+      );
       renderCharts(buildSummaryFromPatients(allPatients, allAssessments));
       renderDirectory();
-      document.getElementById('statusMsg').textContent = 'Loaded 6 sample patients.';
+      document.getElementById('statusMsg').textContent = 'Sample data loaded.';
+    }
+
+    function clearSampleDataPermanently() {
+      if (!confirm('Permanently erase sample data from this browser? Live Google Sheet data is unaffected.')) return;
+      setSampleCleared(true);
+      usingSampleData = false;
+      allPatients = [];
+      allAssessments = [];
+      currentPage = 1;
+      setSourceIndicators(
+        isApiConfigured() ? 'Live Google Sheet (Empty)' : 'Sample Data Erased',
+        isApiConfigured()
+          ? 'Sample data permanently cleared. Ready for live entries.'
+          : 'Sample data permanently cleared. Configure API_URL to save live entries.'
+      );
+      renderCharts({ by_stage: {}, by_solution: {} });
+      renderDirectory();
+      document.getElementById('statusMsg').textContent = 'Sample data erased permanently.';
     }
 
     function showView(v) {
       document.getElementById('view-public').classList.toggle('hidden', v !== 'public');
       document.getElementById('view-admin').classList.toggle('hidden', v !== 'admin');
-      if (v === 'admin' && isAuthenticated) {
-        loadAdmin();
-      }
+      if (v === 'admin' && isAuthenticated) loadAdmin();
     }
 
     function login() {
@@ -361,19 +415,16 @@
     }
 
     function toDriveViewUrl(urlOrId) {
-      if (!urlOrId) return '#';
-      if (String(urlOrId).startsWith('data:image/')) return '#';
+      if (!urlOrId || String(urlOrId).startsWith('data:image/')) return '#';
       const id = extractDriveId(urlOrId);
-      if (id) return `https://drive.google.com/file/d/${id}/view`;
-      return urlOrId;
+      return id ? `https://drive.google.com/file/d/${id}/view` : urlOrId;
     }
 
     function toDisplayImageUrl(urlOrId) {
       if (!urlOrId) return '';
       if (String(urlOrId).startsWith('data:image/')) return urlOrId;
       const id = extractDriveId(urlOrId);
-      if (id) return `https://drive.google.com/thumbnail?id=${id}&sz=w1200`;
-      return urlOrId;
+      return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w1200` : urlOrId;
     }
 
     function handleImgError(img, rawUrl) {
@@ -391,11 +442,8 @@
 
     function escapeHtml(str) {
       return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function escapeAttr(str) {
@@ -416,40 +464,89 @@
         const text = await res.text();
         let json;
         try { json = JSON.parse(text); } catch { json = null; }
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${text.slice(0, 180)}`);
-        }
-        if (json && json.ok === false) {
-          throw new Error(json.error || 'Apps Script rejected request');
-        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 180)}`);
+        if (json && json.ok === false) throw new Error(json.error || 'Apps Script rejected request');
         return json || { ok: true };
       } finally {
         clearTimeout(timer);
       }
     }
 
-    function isApiConfigured() {
-      return Boolean(API_URL) && !API_URL.includes('REPLACE_WITH_APPS_SCRIPT_WEB_APP_URL');
-    }
-
     async function loadPublic() {
       if (!isApiConfigured()) {
-        useSampleData();
+        if (isSampleCleared()) {
+          usingSampleData = false;
+          setSourceIndicators('API Not Configured', 'Sample data erased. Set API_URL to your /exec URL.');
+          renderCharts({ by_stage: {}, by_solution: {} });
+        } else {
+          loadSampleData(false);
+        }
         return;
       }
       try {
         const res = await fetch(`${API_URL}?action=public`);
         const data = await res.json();
+        if (data.ok === false) throw new Error(data.error || 'Public API error');
+        usingSampleData = false;
         const summary = data.summary || { by_stage: {}, by_solution: {} };
-        if (!summary.total_patients) {
-          useSampleData();
-          return;
-        }
-        setSourceIndicators(false);
+        setSourceIndicators(
+          summary.total_patients ? 'Live Google Sheet' : 'Live Google Sheet (Empty)',
+          'Connected to live Google Sheet backend.'
+        );
         renderCharts(summary);
       } catch (err) {
-        console.error('Public dashboard load failed, falling back to sample data:', err);
-        useSampleData();
+        console.error('Public fetch error:', err);
+        if (isSampleCleared()) {
+          usingSampleData = false;
+          setSourceIndicators('API Error', `Could not reach API: ${err.message || err}`);
+          renderCharts({ by_stage: {}, by_solution: {} });
+        } else {
+          loadSampleData(false);
+        }
+      }
+    }
+
+    async function loadAdmin() {
+      if (!isApiConfigured()) {
+        if (isSampleCleared()) {
+          usingSampleData = false;
+          allPatients = [];
+          allAssessments = [];
+          setSourceIndicators('API Not Configured', 'Sample data erased. Set API_URL to your /exec URL.');
+          renderDirectory();
+        } else {
+          loadSampleData(false);
+        }
+        return;
+      }
+      try {
+        const res = await fetch(`${API_URL}?action=admin`);
+        const data = await res.json();
+        if (data.ok === false) throw new Error(data.error || 'Admin API error');
+        usingSampleData = false;
+        allPatients = data.patients || [];
+        allAssessments = data.assessments || [];
+        directoryStore.clear();
+        setSourceIndicators(
+          allPatients.length ? 'Live Google Sheet' : 'Live Google Sheet (Empty)',
+          allPatients.length
+            ? `Connected to live Google Sheet (${allPatients.length} patients).`
+            : 'Connected to live Google Sheet (0 patients). Ready to save.'
+        );
+        renderCharts(data.summary || buildSummaryFromPatients(allPatients, allAssessments));
+        renderDirectory();
+      } catch (err) {
+        console.error('Admin fetch error:', err);
+        document.getElementById('statusMsg').textContent = `Live load error: ${err.message || err}`;
+        if (isSampleCleared()) {
+          usingSampleData = false;
+          allPatients = [];
+          allAssessments = [];
+          setSourceIndicators('API Error', `Could not reach API: ${err.message || err}`);
+          renderDirectory();
+        } else {
+          loadSampleData(false);
+        }
       }
     }
 
@@ -477,9 +574,7 @@
       const digitsOnly = rawQuery.replace(/\D+/g, '');
 
       return allPatients.filter(p => {
-        if (stageFilter !== 'ALL' && String(p.latest_stage || '') !== stageFilter) {
-          return false;
-        }
+        if (stageFilter !== 'ALL' && String(p.latest_stage || '') !== stageFilter) return false;
         if (!rawQuery) return true;
         const identifier = String(p.identifier || '').toLowerCase();
         const patientId = String(p.patient_id || '').toLowerCase();
@@ -511,23 +606,16 @@
       const startIdx = (currentPage - 1) * pageSize;
       const pagePatients = filtered.slice(startIdx, startIdx + pageSize);
 
-      const rangeEl = document.getElementById('directoryRange');
-      const indicatorEl = document.getElementById('pageIndicator');
-      const prevBtn = document.getElementById('prevPageBtn');
-      const nextBtn = document.getElementById('nextPageBtn');
-
-      if (totalCount === 0) {
-        rangeEl.textContent = 'Showing 0 of 0';
-      } else {
-        rangeEl.textContent = `Showing ${startIdx + 1}–${Math.min(startIdx + pageSize, totalCount)} of ${totalCount}`;
-      }
-      indicatorEl.textContent = `Page ${currentPage} of ${totalPages}`;
-      prevBtn.disabled = currentPage <= 1;
-      nextBtn.disabled = currentPage >= totalPages;
+      document.getElementById('directoryRange').textContent = totalCount === 0
+        ? 'Showing 0 of 0'
+        : `Showing ${startIdx + 1}–${Math.min(startIdx + pageSize, totalCount)} of ${totalCount}`;
+      document.getElementById('pageIndicator').textContent = `Page ${currentPage} of ${totalPages}`;
+      document.getElementById('prevPageBtn').disabled = currentPage <= 1;
+      document.getElementById('nextPageBtn').disabled = currentPage >= totalPages;
 
       const tbody = document.getElementById('directoryBody');
       if (pagePatients.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px;">No matching patients found.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px;">No patients to display.</td></tr>`;
         return;
       }
 
@@ -566,32 +654,6 @@
           </tr>
         `;
       }).join('');
-    }
-
-    async function loadAdmin() {
-      if (!isApiConfigured()) {
-        useSampleData();
-        return;
-      }
-      try {
-        const res = await fetch(`${API_URL}?action=admin`);
-        const data = await res.json();
-        const patients = data.patients || [];
-        const assessments = data.assessments || [];
-        if (patients.length === 0) {
-          useSampleData();
-          return;
-        }
-        setSourceIndicators(false);
-        renderCharts(data.summary || buildSummaryFromPatients(patients, assessments));
-        allAssessments = assessments;
-        allPatients = patients;
-        directoryStore.clear();
-        renderDirectory();
-      } catch (err) {
-        console.error('Admin load failed, falling back to sample data:', err);
-        useSampleData();
-      }
     }
 
     function readImageDimensions(file) {
@@ -644,114 +706,63 @@
 
       const dimText = dims ? `${dims.width}×${dims.height} px` : 'dimensions unknown';
       metaEl.textContent = `${file.name} — ${sizeMB.toFixed(2)} MB (${dimText})`;
-
-      const warnings = [];
-      if (file.size > MAX_PHOTO_BYTES) {
-        warnings.push('Exceeds 5 MB limit — upload will be blocked.');
-      }
-      if (dims && Math.max(dims.width, dims.height) > RECOMMENDED_MAX_DIM) {
-        warnings.push('Large resolution (>1920 px) — may upload slowly on mobile data; consider 1280–1920 px.');
-      }
-      warnEl.textContent = warnings.join(' ');
-    }
-
-    function readFileAsBase64(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result || '');
-          const commaIdx = result.indexOf(',');
-          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-        };
-        reader.onerror = () => reject(reader.error || new Error('Failed to read photo file'));
-        reader.readAsDataURL(file);
-      });
+      warnEl.textContent = file.size > MAX_PHOTO_BYTES ? 'Exceeds 5 MB limit — upload will be blocked.' : '';
     }
 
     async function saveEntry() {
       const saveBtn = document.getElementById('saveBtn');
       const statusEl = document.getElementById('statusMsg');
       const resultEl = document.getElementById('saveResult');
-      const fileInput = document.getElementById('photoInput');
-      const file = fileInput.files[0];
+      const file = document.getElementById('photoInput').files[0];
 
       const name = document.getElementById('ptName').value.trim();
-      const last4 = document.getElementById('ptLast4').value.trim();
-      if (!name || last4.length < 4) {
-        statusEl.textContent = 'Enter patient name and last 4 IC digits.';
+      const ic12 = normalizeIc12(document.getElementById('ptIc').value);
+      if (!name || ic12.length !== 12) {
+        statusEl.textContent = 'Enter patient name and a 12-digit IC (no spaces).';
+        return;
+      }
+      if (file && file.size > MAX_PHOTO_BYTES) {
+        statusEl.textContent = `Photo is ${(file.size / (1024 * 1024)).toFixed(2)} MB — exceeds the 5 MB limit.`;
         return;
       }
 
-      if (file && file.size > MAX_PHOTO_BYTES) {
-        const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-        statusEl.textContent = `Photo is ${sizeMB} MB — exceeds the 5 MB limit.`;
+      if (!isApiConfigured()) {
+        statusEl.textContent = 'Cannot save to Google Sheet: API_URL is not configured with a valid /exec URL.';
         return;
       }
 
       saveBtn.disabled = true;
       resultEl.classList.add('hidden');
       try {
-        const visitDate = document.getElementById('visitDate').value || new Date().toISOString().slice(0, 10);
-        const stage = document.getElementById('stage').value;
-        const solution = document.getElementById('solution').value;
-        const identifier = `${name} - ${last4.slice(-4)}`;
-
-        if (!isApiConfigured() || usingSampleData) {
-          let photoUrl = '';
-          if (file) {
-            const dataUrl = await new Promise((resolve, reject) => {
-              const r = new FileReader();
-              r.onload = () => resolve(String(r.result || ''));
-              r.onerror = reject;
-              r.readAsDataURL(file);
-            });
-            photoUrl = dataUrl;
-          }
-          const existing = allPatients.find(p => p.identifier === identifier);
-          const patientId = existing ? existing.patient_id : ('PT-SMP-' + String(allPatients.length + 1).padStart(2, '0'));
-          if (existing) {
-            existing.latest_stage = stage;
-            existing.latest_solution = solution;
-          } else {
-            allPatients.unshift({ patient_id: patientId, identifier, latest_stage: stage, latest_solution: solution });
-          }
-          allAssessments.push({ identifier, visit_date: visitDate, stage, solution, photo_url: photoUrl });
-          clearPhotoPreview();
-          renderCharts(buildSummaryFromPatients(allPatients, allAssessments));
-          renderDirectory();
-          statusEl.textContent = 'Saved locally in sample mode.';
-          resultEl.innerHTML = `<strong>patient_id:</strong> ${escapeHtml(patientId)}<br><strong>mode:</strong> sample/local`;
-          resultEl.classList.remove('hidden');
-          return;
-        }
-
+        const uploadedAt = formatTimestamp();
         let photo_base64 = '';
-        let photo_mime = '';
+        let photo_mime = 'image/jpeg';
 
         if (file) {
-          const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-          statusEl.textContent = `Reading photo (${sizeMB} MB)...`;
-          photo_base64 = await readFileAsBase64(file);
-          photo_mime = file.type || 'image/jpeg';
-          statusEl.textContent = `Uploading (${sizeMB} MB)...`;
+          statusEl.textContent = 'Stamping timestamp & preparing photo...';
+          const stamped = await stampPhotoWithTimestamp(file, uploadedAt);
+          photo_base64 = stamped.base64;
+          photo_mime = stamped.mime;
+          statusEl.textContent = 'Uploading to Google Sheet & Drive...';
         } else {
-          statusEl.textContent = 'Saving record...';
+          statusEl.textContent = 'Saving record to Google Sheet...';
         }
 
         const payload = {
           action: 'register_or_log',
           name,
-          last4_ic: last4,
-          visit_date: visitDate,
-          stage,
-          solution,
+          ic_number: ic12,
+          visit_date: document.getElementById('visitDate').value || uploadedAt.slice(0, 10),
+          uploaded_at: uploadedAt,
+          stage: document.getElementById('stage').value,
+          solution: document.getElementById('solution').value,
           photo_base64,
           photo_mime
         };
 
         const result = await postWithTimeout(API_URL, payload);
         clearPhotoPreview();
-        statusEl.textContent = 'Saved and synced.';
+        statusEl.textContent = 'Saved and synced to Google Sheet.';
 
         const viewUrl = result.photo_url ? toDriveViewUrl(result.photo_url) : '';
         const photoLinkHtml = viewUrl && viewUrl !== '#'
@@ -762,7 +773,7 @@
 
         await loadAdmin();
       } catch (err) {
-        const msg = err?.name === 'AbortError' ? 'Upload timed out (45s).' : (err?.message || 'Upload failed.');
+        const msg = err?.name === 'AbortError' ? 'Upload timed out (45s).' : (err?.message || 'Save failed.');
         statusEl.textContent = `Error: ${msg}`;
         console.error(err);
       } finally {
@@ -774,20 +785,16 @@
       if (!confirm(`Delete patient "${identifier}" and all serial wound logs?`)) return;
       const statusEl = document.getElementById('statusMsg');
       try {
-        statusEl.textContent = `Deleting ${identifier}...`;
-        if (!isApiConfigured() || usingSampleData) {
+        if (usingSampleData || !isApiConfigured()) {
           allPatients = allPatients.filter(p => p.identifier !== identifier);
           allAssessments = allAssessments.filter(a => a.identifier !== identifier);
           renderCharts(buildSummaryFromPatients(allPatients, allAssessments));
           renderDirectory();
-          statusEl.textContent = `Deleted ${identifier} (sample mode).`;
+          statusEl.textContent = `Deleted ${identifier} (sample view).`;
           return;
         }
-        await postWithTimeout(API_URL, {
-          action: 'delete_patient',
-          patient_id: patientId,
-          identifier
-        });
+        statusEl.textContent = `Deleting ${identifier}...`;
+        await postWithTimeout(API_URL, { action: 'delete_patient', patient_id: patientId, identifier });
         statusEl.textContent = `Deleted ${identifier}.`;
         await loadAdmin();
       } catch (err) {
@@ -801,11 +808,11 @@
       const statusEl = document.getElementById('statusMsg');
       btn.disabled = true;
       try {
-        statusEl.textContent = 'Refreshing snapshot...';
         if (!isApiConfigured()) {
-          useSampleData();
+          statusEl.textContent = 'API_URL is not configured; cannot refresh live sheet.';
           return;
         }
+        statusEl.textContent = 'Refreshing snapshot...';
         await postWithTimeout(API_URL, { action: 'refresh_status' });
         await loadAdmin();
         statusEl.textContent = 'Snapshot refreshed.';
@@ -820,11 +827,7 @@
     function openLightbox(identifier, startIndex = 0) {
       const items = directoryStore.get(identifier) || [];
       if (!items.length) return;
-      lightboxState = {
-        identifier,
-        items,
-        index: Math.max(0, Math.min(startIndex, items.length - 1))
-      };
+      lightboxState = { identifier, items, index: Math.max(0, Math.min(startIndex, items.length - 1)) };
       document.getElementById('lightbox').classList.remove('hidden');
       renderLightbox();
     }
