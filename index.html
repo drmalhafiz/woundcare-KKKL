@@ -89,7 +89,7 @@
           <h3>Register Patient / Log Serial Dressing</h3>
           <div class="row">
             <input id="ptName" placeholder="Patient Name" />
-            <input id="ptLast4" placeholder="Last 4 IC" maxlength="4" style="width:110px" />
+            <input id="ptIc" inputmode="numeric" maxlength="12" placeholder="12-digit IC (e.g. 850412025431)" style="width:185px" />
             <input id="visitDate" type="date" />
             <select id="stage">
               <option>Stage 1</option><option>Stage 2</option><option>Stage 3</option>
@@ -155,9 +155,57 @@
   </div>
 
   <script>
-    const API_URL = 'https://script.google.com/macros/s/AKfycbwCA2Igy8_TaRG6GvL_2bQpxwcREW86kW1NbJ78K6nnBAewcEdiSWu5laB8B94a7MGQ3Q/exec';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbzspI57ox7mkEkzC8e_ZWG-dbNQhMalxCbGK03kF65_6VPsNNByjk3sbwzTBmlD8XsJ8Q/exec';
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
     const RECOMMENDED_MAX_DIM = 1920;
+
+    function normalizeIc12(raw) {
+      return String(raw || '').replace(/\D+/g, '').slice(0, 12);
+    }
+
+    function formatTimestamp(date = new Date()) {
+      const pad = n => String(n).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+             `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    async function stampPhotoWithTimestamp(file, timestampText) {
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 1920;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const width = Math.round(bitmap.width * scale);
+      const height = Math.round(bitmap.height * scale);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+
+      const fontSize = Math.max(18, Math.round(width * 0.024));
+      ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+      const padX = Math.round(fontSize * 0.6);
+      const padY = Math.round(fontSize * 0.4);
+      const textWidth = ctx.measureText(timestampText).width;
+      const boxW = textWidth + padX * 2;
+      const boxH = fontSize + padY * 2;
+      const x = width - boxW - Math.round(width * 0.02);
+      const y = height - boxH - Math.round(height * 0.02);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillRect(x, y, boxW, boxH);
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(timestampText, x + padX, y + boxH / 2);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      return {
+        base64: dataUrl.split(',')[1],
+        mime: 'image/jpeg',
+        previewUrl: dataUrl
+      };
+    }
 
     let stageChart, solutionChart;
     let directoryStore = new Map();
@@ -388,14 +436,13 @@
       const saveBtn = document.getElementById('saveBtn');
       const statusEl = document.getElementById('statusMsg');
       const resultEl = document.getElementById('saveResult');
-      const camInput = document.getElementById('photoCamera');
       const galInput = document.getElementById('photoGallery');
       const file = camInput.files[0] || galInput.files[0];
-
-      const name = document.getElementById('ptName').value.trim();
-      const last4 = document.getElementById('ptLast4').value.trim();
-      if (!name || last4.length < 4) {
-        statusEl.textContent = 'Enter patient name and last 4 IC digits.';
+      
+const name = document.getElementById('ptName').value.trim();
+      const ic12 = normalizeIc12(document.getElementById('ptIc').value);
+      if (!name || ic12.length !== 12) {
+        statusEl.textContent = 'Enter patient name and a 12-digit IC (no spaces).';
         return;
       }
 
@@ -408,14 +455,16 @@
       saveBtn.disabled = true;
       resultEl.classList.add('hidden');
       try {
+        const uploadedAt = formatTimestamp();
         let photo_base64 = '';
-        let photo_mime = '';
+        let photo_mime = 'image/jpeg';
 
         if (file) {
           const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-          statusEl.textContent = `Reading photo (${sizeMB} MB)...`;
-          photo_base64 = await readFileAsBase64(file);
-          photo_mime = file.type || 'image/jpeg';
+          statusEl.textContent = `Stamping & reading photo (${sizeMB} MB)...`;
+          const stamped = await stampPhotoWithTimestamp(file, uploadedAt);
+          photo_base64 = stamped.base64;
+          photo_mime = stamped.mime;
           statusEl.textContent = `Uploading (${sizeMB} MB)...`;
         } else {
           statusEl.textContent = 'Saving record...';
@@ -424,14 +473,15 @@
         const payload = {
           action: 'register_or_log',
           name,
-          last4_ic: last4,
-          visit_date: document.getElementById('visitDate').value || new Date().toISOString().slice(0, 10),
+          ic_number: ic12, // full 12-digit IC without spaces
+          visit_date: document.getElementById('visitDate').value || uploadedAt.slice(0, 10),
+          uploaded_at: uploadedAt,
           stage: document.getElementById('stage').value,
           solution: document.getElementById('solution').value,
           photo_base64,
           photo_mime
         };
-
+        
         const result = await postWithTimeout(API_URL, payload);
         camInput.value = '';
         galInput.value = '';
