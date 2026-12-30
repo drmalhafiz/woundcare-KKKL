@@ -338,8 +338,8 @@
     }
 
     function isApiConfigured() {
-  const u = String(API_URL || '').trim();
-  return /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+\/)?s\/[^/]+\/exec$/.test(u);
+      const u = String(API_URL || '').trim();
+      return /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+\/)?s\/[^/]+\/exec$/.test(u);
     }
 
     function buildSummaryFromPatients(patients, assessments) {
