@@ -219,7 +219,7 @@
 
   <script>
     // Replace with your deployed Apps Script Web App /exec URL
-    const API_URL = 'https://script.google.com/macros/s/AKfycbzX3runL5_ZWf4zL81okO5ib748ymhUg6onydYTKyt3qKdzqy26i_LKwe-kgXD_p-jx_w/exec';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbwuikmDBSCBB9tgq-jzf_gDNNWZXQ9ygyEbP2BK2GG_n4Lvxl6AVsRZkM8xCJtFnBv_IA/exec';
     const SAMPLE_FLAG_KEY = 'kkkl_sample_cleared_v1';
     const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
     const RECOMMENDED_MAX_DIM = 1920;
@@ -428,6 +428,58 @@
     }
 
     function handleImgError(img, rawUrl) {
+      const photoDataCache = new Map();
+
+    async function hydrateDriveImage(img, rawUrl) {
+      if (!img || !rawUrl) return;
+      if (String(rawUrl).startsWith('data:image/')) {
+        img.src = rawUrl;
+        return;
+      }
+
+      const id = extractDriveId(rawUrl);
+      if (!id) {
+        handleImgError(img, rawUrl);
+        return;
+      }
+
+      if (photoDataCache.has(id)) {
+        img.src = photoDataCache.get(id);
+        return;
+      }
+
+      // First try Drive thumbnail; if blocked by browser/403, fall back to Apps Script proxy
+      img.onerror = async () => {
+        img.onerror = null;
+        if (!isApiConfigured()) {
+          handleImgError(img, rawUrl);
+          return;
+        }
+        try {
+          const res = await fetch(`${API_URL}?action=photo&id=${encodeURIComponent(id)}`);
+          const data = await res.json();
+          if (!data || data.ok === false || !data.base64) {
+            handleImgError(img, rawUrl);
+            return;
+          }
+          const dataUrl = `data:${data.mime || 'image/jpeg'};base64,${data.base64}`;
+          photoDataCache.set(id, dataUrl);
+          img.src = dataUrl;
+          img.onerror = () => handleImgError(img, rawUrl);
+        } catch (err) {
+          console.error('Photo proxy fallback failed:', err);
+          handleImgError(img, rawUrl);
+        }
+      };
+
+      img.src = toDisplayImageUrl(rawUrl);
+    }
+
+    function hydrateVisibleDriveImages(root = document) {
+      root.querySelectorAll('img[data-drive-url]').forEach(img => {
+        hydrateDriveImage(img, img.getAttribute('data-drive-url'));
+      });
+    }
       if (img.dataset.fallbackDone) return;
       img.dataset.fallbackDone = '1';
       img.onerror = null;
@@ -619,7 +671,7 @@
         return;
       }
 
-      tbody.innerHTML = pagePatients.map(p => {
+     tbody.innerHTML = pagePatients.map(p => {
         const logs = allAssessments
           .filter(a => a.identifier === p.identifier)
           .sort((a, b) => String(a.visit_date || '').localeCompare(String(b.visit_date || '')));
@@ -629,10 +681,9 @@
         const strip = logs.map((l) => {
           const photoIdx = photoLogs.findIndex(x => x === l);
           const clickAttr = photoIdx >= 0 ? `onclick="openLightbox('${escapeAttr(p.identifier)}', ${photoIdx})"` : '';
-          const thumbUrl = toDisplayImageUrl(l.photo_url);
           return `
             <div class="shot" ${clickAttr}>
-              ${thumbUrl ? `<img src="${escapeAttr(thumbUrl)}" loading="lazy" onerror="handleImgError(this, '${escapeAttr(l.photo_url)}')" />` : ''}
+              ${l.photo_url ? `<img data-drive-url="${escapeAttr(l.photo_url)}" loading="lazy" alt="Wound visit ${escapeHtml(l.visit_date || '')}" />` : ''}
               <div><strong>${escapeHtml(l.visit_date || '')}</strong></div>
               <div>${escapeHtml(l.stage || '')}</div>
               <div>${escapeHtml(l.solution || '')}</div>
@@ -869,10 +920,11 @@
       }
       lbImg.removeAttribute('data-fallback-done');
       lbImg.onerror = () => handleImgError(lbImg, current.photo_url);
-      lbImg.src = toDisplayImageUrl(current.photo_url);
+      hydrateDriveImage(lbImg, current.photo_url);
 
       const thumbsEl = document.getElementById('lbThumbs');
       thumbsEl.innerHTML = items.map((item, i) => `
+      hydrateVisibleDriveImages(thumbsEl);
         <div class="lightbox-thumb ${i === index ? 'active' : ''}" onclick="openLightbox('${escapeAttr(identifier)}', ${i})">
           <img src="${escapeAttr(toDisplayImageUrl(item.photo_url))}" alt="Visit ${escapeAttr(item.visit_date || String(i + 1))}" onerror="handleImgError(this, '${escapeAttr(item.photo_url)}')" />
         </div>
